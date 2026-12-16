@@ -1105,7 +1105,7 @@ mod tests {
             let mut audio = aac.encode(&vec![0; AUDIO_RATE as usize * 4 * 3]).unwrap();
             audio.extend(aac.drain().unwrap());
 
-            let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-mf-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("obs-lite-plus-mf-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join("out.mp4");
             let file = Mp4::create(&path, &format, Some(&Format::aac(AAC_BITRATE)), 0).unwrap();

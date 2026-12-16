@@ -3693,7 +3693,7 @@ mod tests {
 
     #[test]
     fn exit_waits_for_the_screenshot_being_written() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-shot-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-shot-{}", std::process::id()));
         let mut app = test_app();
         app.config.output_dir = dir.clone();
         app.save_screenshot(&egui::Context::default(), 2, 2, vec![255; 2 * 2 * 4]);
@@ -3763,14 +3763,14 @@ mod tests {
         app.settings_checked -= Duration::from_secs(2);
         app.save_changed_settings();
         let saved = Config::load();
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-test-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("obs-lite-plus-test-{}", std::process::id())));
         assert!(saved.mic_muted && saved.system_volume == 0.25, "not saved");
     }
 
     #[test]
     fn a_failed_background_save_is_retried_without_another_edit() {
         let _settings = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-test-{}", std::process::id()));
         let path = dir.join("settings.json");
         let mut app = test_app();
         app.config.save().unwrap();
@@ -3796,7 +3796,7 @@ mod tests {
     #[test]
     fn applying_settings_reports_a_failed_write_and_the_new_choice_can_be_saved_later() {
         let _settings = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-test-{}", std::process::id()));
         let path = dir.join("settings.json");
         let mut app = test_app();
         app.config.save().unwrap();
@@ -4564,7 +4564,7 @@ mod tests {
     #[test]
     fn a_recording_cut_short_is_repaired_at_start_up() {
         let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-recover-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-recover-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("cut.mp4");
         // Writing stopped inside the last fragment's data.
@@ -4578,7 +4578,7 @@ mod tests {
         app.recover_last_recording();
         // Cleared on disk at once, not at exit: a file that crashed the repair would crash every start.
         let on_disk = Config::load().last_recording;
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("obs-lite-plus-plus-test-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("obs-lite-plus-test-{}", std::process::id())));
         assert!(on_disk.is_none(), "still on disk: {on_disk:?}");
         let status = app.status.as_ref().expect("a status");
         assert!(status.text.starts_with("Se recuperó la grabación interrumpida"), "status: {}", status.text);
@@ -4595,7 +4595,7 @@ mod tests {
             assert!(app.config.last_recording.is_none());
         }
         std::fs::remove_dir_all(&dir).unwrap();
-        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("obs-lite-plus-plus-test-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("obs-lite-plus-test-{}", std::process::id())));
     }
 
     /// One pass of the settings dialog with `events` as input.
@@ -4951,7 +4951,7 @@ mod tests {
 
     #[test]
     fn outputs_named_in_the_same_second_get_different_names() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-names-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-names-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let name = |n: &str| dir.join(n);
         let mut named = HashSet::new();

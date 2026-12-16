@@ -61,7 +61,7 @@ fn main() -> eframe::Result {
         .with_min_inner_size([900.0, 620.0])
         .with_maximized(place.is_some_and(|w| w.maximized));
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    let result = eframe::run_native("obs-lite-plus-plus", options, Box::new(|cc| Ok(Box::new(app::App::new(cc, config)))));
+    let result = eframe::run_native("obs-lite-plus", options, Box::new(|cc| Ok(Box::new(app::App::new(cc, config)))));
     // After the window and everything in it are gone, the installer can replace this copy.
     update::run_pending_install();
     result

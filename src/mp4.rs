@@ -1182,7 +1182,7 @@ pub(crate) mod tests {
     #[test]
     fn a_recording_still_being_written_is_not_repaired() {
         let (original, _, _) = fragmented();
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-busy-{}.mp4", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-busy-{}.mp4", std::process::id()));
         std::fs::write(&path, &original).unwrap();
         // Another obs-lite-plus writing it holds this lock until it finishes the file.
         let writer = File::open(&path).unwrap();
@@ -1201,7 +1201,7 @@ pub(crate) mod tests {
         // On Windows our writer takes no lock on the file it writes (nor did Media Foundation's):
         // being open for writing is the sign.
         let (original, _, _) = fragmented();
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-open-{}.mp4", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-open-{}.mp4", std::process::id()));
         std::fs::write(&path, &original).unwrap();
         let writer = OpenOptions::new().write(true).open(&path).unwrap();
         let result = repair(&path);

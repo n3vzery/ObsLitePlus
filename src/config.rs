@@ -453,7 +453,7 @@ pub fn path() -> Option<&'static Path> {
     PATH.get_or_init(|| {
         // Tests never touch the user's settings.
         if cfg!(test) {
-            return Some(std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-test-{}", std::process::id())).join("settings.json"));
+            return Some(std::env::temp_dir().join(format!("obs-lite-plus-test-{}", std::process::id())).join("settings.json"));
         }
         std::env::current_exe().ok().and_then(|exe| portable(&exe)).or_else(usual_path)
     })
@@ -462,7 +462,7 @@ pub fn path() -> Option<&'static Path> {
 
 /// The settings file in the user's config folder.
 fn usual_path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("obs-lite-plus-plus").join("settings.json"))
+    Some(dirs::config_dir()?.join("obs-lite-plus").join("settings.json"))
 }
 
 /// The `settings.json` next to the executable `exe`, if there is one.
@@ -647,7 +647,7 @@ mod tests {
 
     #[test]
     fn another_instance_does_not_lose_the_recording_to_repair() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-two-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-two-{}", std::process::id()));
         let file = dir.join("settings.json");
         Config::default().save_to(&file).unwrap();
         let (mut first, mut second) = (Config::load_from(&file), Config::load_from(&file));
@@ -665,7 +665,7 @@ mod tests {
 
     #[test]
     fn the_newest_recording_and_a_repair_are_saved() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-repair-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-repair-{}", std::process::id()));
         let file = dir.join("settings.json");
         let mut config = Config { last_recording: Some(PathBuf::from("cut.mp4")), ..Config::default() };
         config.save_to(&file).unwrap();
@@ -690,7 +690,7 @@ mod tests {
 
     #[test]
     fn only_one_process_holds_the_instance_lock() {
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-lock-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-lock-{}", std::process::id()));
         let held = try_lock(&path).expect("free at first");
         // A second open file is what a second process would have.
         assert!(try_lock(&path).is_none());
@@ -701,7 +701,7 @@ mod tests {
 
     #[test]
     fn settings_are_replaced_whole() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-settings-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-settings-{}", std::process::id()));
         let path = dir.join("settings.json");
         write_replacing(&path, b"old").unwrap();
         write_replacing(&path, b"new").unwrap();
@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn a_failed_save_does_not_forget_the_recording_before_a_retry() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-retry-save-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-retry-save-{}", std::process::id()));
         let path = dir.join("settings.json");
         let mut config = Config::default();
         config.save_to(&path).unwrap();
@@ -734,7 +734,7 @@ mod tests {
 
     #[test]
     fn a_failed_save_does_not_replace_a_newer_recording_from_another_instance() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-retry-other-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-retry-other-{}", std::process::id()));
         let path = dir.join("settings.json");
         let (mut first, mut second) = (Config::default(), Config::default());
         second.last_recording = Some(PathBuf::from("one.mp4"));
@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn a_failed_save_retries_clearing_a_repaired_recording() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-retry-clear-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-retry-clear-{}", std::process::id()));
         let path = dir.join("settings.json");
         let mut config = Config { last_recording: Some(PathBuf::from("repaired.mp4")), ..Config::default() };
         config.save_to(&path).unwrap();
@@ -864,7 +864,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_settings_file_is_kept_aside() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-bad-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-bad-{}", std::process::id()));
         let path = dir.join("settings.json");
         // A hand edit that left a missing quote.
         write_replacing(&path, br#"{"fps": 30, "output_dir": "D:\Videos}"#).unwrap();
@@ -879,7 +879,7 @@ mod tests {
 
     #[test]
     fn a_failed_backup_does_not_replace_damaged_settings_with_defaults() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-backup-blocked-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-backup-blocked-{}", std::process::id()));
         let path = dir.join("settings.json");
         let backup = path.with_extension("json.bad");
         let damaged = br#"{"fps": 30, "output_dir": "unfinished"#;
@@ -908,7 +908,7 @@ mod tests {
 
     #[test]
     fn a_save_waits_until_damaged_settings_can_be_kept_aside() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-backup-retry-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-backup-retry-{}", std::process::id()));
         let path = dir.join("settings.json");
         let backup = path.with_extension("json.bad");
         write_replacing(&path, br#"{"fps": 30}"#).unwrap();
@@ -969,7 +969,7 @@ mod tests {
 
     #[test]
     fn a_settings_file_that_cannot_be_opened_is_not_replaced_by_the_defaults() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-locked-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-locked-{}", std::process::id()));
         let path = dir.join("settings.json");
         write_replacing(&path, br#"{"fps": 30}"#).unwrap();
         let held = Unreadable::new(&path);
@@ -989,7 +989,7 @@ mod tests {
 
     #[test]
     fn a_save_while_the_file_cannot_be_read_keeps_the_recording_to_repair() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-held-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-held-{}", std::process::id()));
         let path = dir.join("settings.json");
         let mut config = Config { last_recording: Some(PathBuf::from("cut.mp4")), ..Config::default() };
         config.save_to(&path).unwrap();
@@ -1014,8 +1014,8 @@ mod tests {
 
     #[test]
     fn exported_settings_next_to_the_executable_make_it_portable() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-portable-{}", std::process::id()));
-        let exe = dir.join("obs-lite-plus-plus.exe");
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-portable-{}", std::process::id()));
+        let exe = dir.join("obs-lite-plus.exe");
         fs::create_dir_all(&dir).unwrap();
         let without = portable(&exe);
         // Exported there: the same settings, without the recording this copy has to repair.
@@ -1034,7 +1034,7 @@ mod tests {
 
     #[test]
     fn exporting_to_a_folder_that_cannot_be_written_says_so() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-export-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-export-{}", std::process::id()));
         // A folder where the file should go: it cannot be replaced by a file.
         fs::create_dir_all(dir.join("settings.json")).unwrap();
         let exported = Config::default().export_to(&dir.join("settings.json"));
@@ -1044,7 +1044,7 @@ mod tests {
 
     #[test]
     fn exporting_over_the_settings_in_use_reports_failure_and_keeps_recovery_state() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-export-own-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-export-own-{}", std::process::id()));
         let path = dir.join("settings.json");
         let mut config = Config { fps: 30, last_recording: Some(PathBuf::from("cut.mp4")), ..Config::default() };
         config.save_to(&path).unwrap();
@@ -1066,7 +1066,7 @@ mod tests {
 
     #[test]
     fn exporting_through_a_path_alias_preserves_the_recording_to_repair() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-export-alias-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-export-alias-{}", std::process::id()));
         fs::create_dir_all(dir.join("nested")).unwrap();
         let path = dir.join("settings.json");
         let mut aliases = vec![dir.join("nested").join("..").join("settings.json")];
@@ -1092,7 +1092,7 @@ mod tests {
 
     #[test]
     fn settings_edited_by_hand_stay_within_limits() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-range-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-range-{}", std::process::id()));
         let path = dir.join("settings.json");
         let absolute = std::env::temp_dir().join("recordings");
         let load = |json: String| {

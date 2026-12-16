@@ -351,7 +351,7 @@ fn http_client() -> windows::core::Result<windows::Web::Http::HttpClient> {
     init_com();
     let client = windows::Web::Http::HttpClient::new()?;
     // GitHub's API rejects requests without a User-Agent.
-    let agent = concat!("obs-lite-plus-plus/", env!("CARGO_PKG_VERSION"));
+    let agent = concat!("obs-lite-plus/", env!("CARGO_PKG_VERSION"));
     client.DefaultRequestHeaders()?.TryAppendWithoutValidation(&HSTRING::from("User-Agent"), &HSTRING::from(agent))?;
     Ok(client)
 }
@@ -875,7 +875,7 @@ mod tests {
 
     #[test]
     fn a_mapped_file_reads_as_its_bytes() {
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-mapped-{}.bin", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-mapped-{}.bin", std::process::id()));
         let bytes: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 251) as u8).collect();
         std::fs::write(&path, &bytes).unwrap();
         let mapped = Mapped::open(&path).unwrap();
@@ -891,7 +891,7 @@ mod tests {
 
     #[test]
     fn a_second_start_shows_the_first_window_until_it_closes() {
-        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-instance-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-instance-{}", std::process::id()));
         let (settings, portable) = (dir.join("settings.json"), dir.join("portable").join("settings.json"));
         assert!(single_instance(Some(&settings)));
         let (tx, rx) = std::sync::mpsc::channel();

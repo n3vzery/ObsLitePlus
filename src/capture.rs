@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn a_screenshot_does_not_overwrite_an_existing_file() {
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-existing-shot-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-existing-shot-{}.png", std::process::id()));
         let original = b"a file created after the screenshot was named";
         std::fs::write(&path, original).unwrap();
         let result = write_png(&path, 1, 1, &[255; 4]);
@@ -442,7 +442,7 @@ mod tests {
 
     #[test]
     fn a_failed_screenshot_does_not_leave_a_partial_file() {
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-failed-shot-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-failed-shot-{}.png", std::process::id()));
         let result = write_png(&path, 2, 2, &[255; 4]);
         assert!(result.is_err());
         assert!(!path.exists(), "a failed save left a partial PNG");
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn concurrent_screenshots_cannot_take_the_same_file() {
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-concurrent-shot-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-concurrent-shot-{}.png", std::process::id()));
         let gate = std::sync::Barrier::new(2);
         let colors = [[255, 0, 0, 255], [0, 0, 255, 255]];
         let results = std::thread::scope(|scope| {
@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn png_round_trips() {
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-test-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-test-{}.png", std::process::id()));
         let rgba = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255];
         write_png(&path, 2, 2, &rgba).unwrap();
         let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));

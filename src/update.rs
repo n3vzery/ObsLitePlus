@@ -59,7 +59,7 @@ fn is_installed(exe: &Path, local_app_data: &Path) -> bool {
 
 /// Where a downloaded installer waits to be run. Removed at the next start.
 pub fn installer_path() -> PathBuf {
-    std::env::temp_dir().join("obs-lite-plus-plus-update.msi")
+    std::env::temp_dir().join("obs-lite-plus-update.msi")
 }
 
 /// Downloads `installer` to [`installer_path`] and checks it against its SHA-256.
@@ -99,7 +99,7 @@ fn hex(bytes: &[u8]) -> String {
 fn parse(json: &str) -> Option<Release> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let version = value.get("tag_name")?.as_str()?.trim_start_matches('v').to_owned();
-    let name = format!("obs-lite-plus-plus-plus-{version}-windows-x64.msi");
+    let name = format!("obs-lite-plus-{version}-windows-x64.msi");
     let installer = value.get("assets").and_then(|a| a.as_array()).and_then(|assets| {
         let asset = assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(name.as_str()))?;
         let url = asset.get("browser_download_url")?.as_str().filter(|u| u.starts_with(DOWNLOADS))?;
@@ -145,7 +145,7 @@ mod tests {
     const SHA: &str = "96fe2c45db29a4a758f426757d07f2d4b4025a63f5066c53dd473f1c80db23ae";
 
     fn with_asset(name: &str, url: &str, digest: &str) -> String {
-        let zip = serde_json::json!({"name": "obs-lite-plus-plus-0.3.0-portable-windows-x64.zip", "browser_download_url": "https://github.com/n3vzery/ObsLitePlus/releases/download/v0.3.0/obs-lite-plus-0.3.0-portable-windows-x64.zip", "digest": format!("sha256:{SHA}")});
+        let zip = serde_json::json!({"name": "obs-lite-plus-0.3.0-portable-windows-x64.zip", "browser_download_url": "https://github.com/n3vzery/ObsLitePlus/releases/download/v0.3.0/obs-lite-plus-0.3.0-portable-windows-x64.zip", "digest": format!("sha256:{SHA}")});
         let asset = serde_json::json!({"name": name, "browser_download_url": url, "digest": digest});
         serde_json::json!({"tag_name": "v0.3.0", "assets": [zip, asset]}).to_string()
     }
@@ -153,16 +153,16 @@ mod tests {
     #[test]
     fn the_installer_and_its_sha256_are_read_from_the_github_response() {
         let url = "https://github.com/n3vzery/ObsLitePlus/releases/download/v0.3.0/obs-lite-plus-0.3.0-windows-x64.msi";
-        let release = parse(&with_asset("obs-lite-plus-plus-0.3.0-windows-x64.msi", url, &format!("sha256:{SHA}"))).unwrap();
+        let release = parse(&with_asset("obs-lite-plus-0.3.0-windows-x64.msi", url, &format!("sha256:{SHA}"))).unwrap();
         assert_eq!(release.installer, Some(Installer { url: url.into(), sha256: SHA.into() }));
     }
 
     #[test]
     fn an_installer_is_offered_only_from_this_repository_with_a_valid_sha256() {
         let url = "https://github.com/n3vzery/ObsLitePlus/releases/download/v0.3.0/obs-lite-plus-0.3.0-windows-x64.msi";
-        let name = "obs-lite-plus-plus-0.3.0-windows-x64.msi";
+        let name = "obs-lite-plus-0.3.0-windows-x64.msi";
         for (name, url, digest) in [
-            ("obs-lite-plus-plus-0.2.0-windows-x64.msi", url, format!("sha256:{SHA}")), // another version's
+            ("obs-lite-plus-0.2.0-windows-x64.msi", url, format!("sha256:{SHA}")), // another version's
             (name, "https://example.com/obs-lite-plus-0.3.0-windows-x64.msi", format!("sha256:{SHA}")),
             (name, "http://github.com/n3vzery/ObsLitePlus/releases/download/v0.3.0/obs-lite-plus-0.3.0-windows-x64.msi", format!("sha256:{SHA}")),
             (name, url, String::new()),
@@ -193,9 +193,9 @@ mod tests {
         // Built with join so the separators are right on every platform the tests run on.
         let local = Path::new("Users").join("Ana").join("AppData").join("Local");
         let under = |parts: &[&str]| parts.iter().fold(local.clone(), |path, part| path.join(part));
-        assert!(is_installed(&under(&["Programs", "ObsLitePlus", "obs-lite-plus-plus.exe"]), &local));
-        assert!(is_installed(&under(&["programs", "OBSLITEPLUS", "obs-lite-plus-plus.exe"]), &local), "Windows paths ignore case");
-        assert!(!is_installed(&under(&["Programs", "obs-lite-plus-plus", "sub", "obs-lite-plus-plus.exe"]), &local));
-        assert!(!is_installed(&Path::new("Users").join("Ana").join("Downloads").join("obs-lite-plus-plus.exe"), &local));
+        assert!(is_installed(&under(&["Programs", "ObsLitePlus", "obs-lite-plus.exe"]), &local));
+        assert!(is_installed(&under(&["programs", "OBSLITEPLUS", "obs-lite-plus.exe"]), &local), "Windows paths ignore case");
+        assert!(!is_installed(&under(&["Programs", "obs-lite-plus", "sub", "obs-lite-plus.exe"]), &local));
+        assert!(!is_installed(&Path::new("Users").join("Ana").join("Downloads").join("obs-lite-plus.exe"), &local));
     }
 }
