@@ -2,7 +2,7 @@
 //! for a window that fills its screen while Windows Graphics Capture sends nothing.
 
 use std::error::Error;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -18,17 +18,18 @@ use windows_capture::settings::{
 use windows::System::DispatcherQueueController;
 use windows::Win32::Foundation::{CloseHandle, E_INVALIDARG, HWND, LPARAM, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_UNSUPPORTED;
-use windows::Win32::System::Threading::{GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EnumChildWindows, GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetMessageW, GetWindow, GetWindowLongPtrW,
     GetWindowRect, IsIconic, IsWindow, IsWindowVisible, KillTimer, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage, PostThreadMessageW,
-    SetTimer, TranslateMessage, WM_QUIT, WM_TIMER, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    GetWindowThreadProcessId, SetTimer, TranslateMessage, WM_QUIT, WM_TIMER, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT,
 };
 use windows_capture::d3d11::create_d3d_device;
 use windows_future::AsyncActionCompletedHandler;
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{GetWindowRgnBox, RGN_ERROR, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
     D3D11_USAGE_STAGING, ID3D11Device, ID3D11DeviceContext, ID3D11Multithread, ID3D11Texture2D,
@@ -38,6 +39,7 @@ use windows_capture::window::Window;
 
 use super::duplication::{Duplication, OnFrame, Screen, device_for};
 use super::encoder::{Com, Encoder, EncoderSettings, Outputs};
+use super::preview::Shrinker;
 use crate::media::Clock;
 use crate::capture::{
     AudioApp, PREVIEW_DEFAULT_WIDTH, PreviewFrame, RecordConfig, SessionOptions, Source, SourceId, bgra_to_rgba,
@@ -71,6 +73,7 @@ pub fn list_sources() -> Vec<Source> {
         if title.trim().is_empty() || w.process_id().ok() == Some(own_pid) || cloaked(&w) {
             continue;
         }
+        // app.rs finds a saved window again by the executable after the last " — ".
         let process = w.process_id().ok().and_then(process_exe).unwrap_or_default();
         out.push(Source { id: SourceId::Window(w.as_raw_hwnd() as isize), label: format!("{title} — {process}") });
     }
@@ -125,14 +128,17 @@ fn cloaked(window: &Window) -> bool {
     read.is_ok() && cloaked != 0
 }
 
-/// GPU copy of the newest frame. Windows Graphics Capture only delivers frames when
-/// something changes, so a screenshot reads this instead of waiting for the next one.
+/// The newest frame on the GPU. Windows Graphics Capture only delivers frames when something
+/// changes, so a screenshot reads this instead of waiting for the next one. A copy of its frames,
+/// as it reuses its texture for the next one; a duplication's own picture, which lasts.
 #[derive(Clone)]
 pub struct LastFrame {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     texture: ID3D11Texture2D,
     size: Size,
+    /// Our own copy, which the next frame is copied into; otherwise the duplication's picture.
+    copy: bool,
 }
 
 /// State shared between the capture thread, the audio mixer and the UI.
@@ -143,6 +149,8 @@ pub struct Shared {
     /// Set while the window is not shown (minimized, or covered where the system says so):
     /// nothing would draw the preview, so no preview pictures are made.
     pub preview_hidden: AtomicBool,
+    /// The window's handle (0: none), to tell when another window hides it whole (`covered`).
+    pub window: AtomicIsize,
     /// A frame was saved while the preview was hidden.
     preview_stale: AtomicBool,
     pub frames: AtomicU64,
@@ -155,6 +163,8 @@ pub struct Shared {
     pub outputs: Arc<Mutex<Outputs>>,
     /// Capture size and encoded size, known once the encoder exists.
     pub sizes: Mutex<Option<(Size, Size)>>,
+    /// The size the recording was set up for, known once the encoder exists.
+    pub recorded_area: Mutex<Option<(u32, u32)>>,
     last_frame: Mutex<Option<Com<LastFrame>>>,
     repaint: Option<eframe::egui::Context>,
 }
@@ -165,6 +175,7 @@ impl Shared {
             preview: Mutex::new(None),
             preview_width: AtomicUsize::new(PREVIEW_DEFAULT_WIDTH),
             preview_hidden: AtomicBool::new(false),
+            window: AtomicIsize::new(0),
             preview_stale: AtomicBool::new(false),
             frames: AtomicU64::new(0),
             clock: Arc::new(Clock::new()),
@@ -172,6 +183,7 @@ impl Shared {
             encoder: Mutex::new(None),
             outputs: Arc::default(),
             sizes: Mutex::new(None),
+            recorded_area: Mutex::new(None),
             last_frame: Mutex::new(None),
             repaint,
         }
@@ -191,6 +203,10 @@ struct Sink {
     next_preview: Option<Instant>,
     /// Top-left corner of the recorded region, if there is one; fixed when the encoder is created.
     region: Option<(u32, u32)>,
+    /// Makes the preview pictures on the graphics card, kept while the preview shows.
+    shrinker: Option<Com<Shrinker>>,
+    /// The graphics card could not make them: the CPU does (`staging`).
+    no_shrinker: bool,
     /// CPU-readable copy for the preview, kept while the size stays the same.
     staging: Option<Com<ID3D11Texture2D>>,
 }
@@ -207,7 +223,7 @@ impl GraphicsCaptureApiHandler for Handler {
     }
 
     fn on_frame_arrived(&mut self, frame: &mut Frame, _control: InternalCaptureControl) -> Result<(), Self::Error> {
-        self.0.frame(frame.device(), frame.device_context(), frame.as_raw_texture())
+        self.0.frame(frame.device(), frame.device_context(), frame.as_raw_texture(), false)
     }
 
     fn on_closed(&mut self) -> Result<(), Self::Error> {
@@ -310,7 +326,7 @@ fn capture_window(window: HWND, options: &WindowOptions, sink: Sink, stop: &Atom
     let mut on_frame: OnFrame = Box::new({
         let (handler, unusable) = (handler.clone(), unusable.clone());
         move |device: &_, context: &_, texture: &_| {
-            let used = handler.lock().0.frame(device, context, texture);
+            let used = handler.lock().0.frame(device, context, texture, true);
             if let Err(e) = &used {
                 *unusable.lock().unwrap() = Some(e.to_string());
             }
@@ -526,6 +542,56 @@ fn owned_by(other: HWND, window: HWND) -> bool {
     false
 }
 
+/// Whether another program's window hides all of `window` (0: none), as a game or a maximized
+/// browser over it. Strict, so that a preview in sight is never taken for hidden: only one
+/// window covering it whole counts, and never one that may show what is behind it (layered,
+/// drawn by composition, cut to a shape) or a tool window.
+pub fn covered(window: isize) -> bool {
+    covered_but_for(window, unsafe { GetCurrentProcessId() })
+}
+
+/// `covered`, leaving out the windows of `process` (ours: its own menus and dialogs).
+fn covered_but_for(window: isize, process: u32) -> bool {
+    let window = HWND(window as *mut _);
+    if window.is_invalid() || !shown(window) {
+        return false;
+    }
+    let Some(ours) = frame_bounds(window) else { return false };
+    let mut above = unsafe { GetWindow(window, GW_HWNDPREV) };
+    while let Ok(other) = above {
+        if solid(other, process)
+            && frame_bounds(other).is_some_and(|r| r.left <= ours.left && r.top <= ours.top && r.right >= ours.right && r.bottom >= ours.bottom)
+        {
+            return true;
+        }
+        above = unsafe { GetWindow(other, GW_HWNDPREV) };
+    }
+    false
+}
+
+/// Where a window shows, without the invisible borders it is resized by.
+fn frame_bounds(window: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    unsafe { DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut rect).cast(), size_of::<RECT>() as u32) }.ok()?;
+    Some(rect)
+}
+
+/// A shown window of another process than `process` that nothing can be seen through.
+fn solid(window: HWND, process: u32) -> bool {
+    if !shown(window) {
+        return false;
+    }
+    let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32;
+    let see_through = WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0;
+    if style & see_through != 0 {
+        return false;
+    }
+    let mut owner = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut owner)) };
+    let mut shape = RECT::default();
+    owner != process && unsafe { GetWindowRgnBox(window, &mut shape) } == RGN_ERROR
+}
+
 /// A window that clicks go through, as overlays drawn over games are.
 fn click_through(window: HWND) -> bool {
     let style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32;
@@ -534,11 +600,12 @@ fn click_through(window: HWND) -> bool {
 
 impl Sink {
     fn new(flags: Flags) -> Self {
-        Self { flags, next_preview: None, region: None, staging: None }
+        Self { flags, next_preview: None, region: None, shrinker: None, no_shrinker: false, staging: None }
     }
 
-    /// Records, keeps for a screenshot and previews a captured picture.
-    fn frame(&mut self, device: &ID3D11Device, context: &ID3D11DeviceContext, texture: &ID3D11Texture2D) -> Result<(), BoxError> {
+    /// Records, keeps for a screenshot and previews a captured picture; `lasting` when the
+    /// picture stays as it is until the next one (a duplication's), so it is kept without a copy.
+    fn frame(&mut self, device: &ID3D11Device, context: &ID3D11DeviceContext, texture: &ID3D11Texture2D, lasting: bool) -> Result<(), BoxError> {
         let _p = crate::profiler::scope("capture/frame");
         let shared = self.flags.shared.clone();
         shared.frames.fetch_add(1, Ordering::Relaxed);
@@ -546,7 +613,7 @@ impl Sink {
         unsafe { texture.GetDesc(&mut desc) };
         let full = (desc.Width, desc.Height);
         // The screenshot copy and the preview are extras: failing them must not end a recording.
-        let kept = keep_last_frame(&shared, device, context, texture).is_ok();
+        let kept = keep_last_frame(&shared, device, context, texture, lasting).is_ok();
 
         if let Some(rec) = &self.flags.record {
             // One take per frame: the window, the mixer and the webcam take it every frame,
@@ -570,6 +637,7 @@ impl Sink {
                 let created = Encoder::new(
                     device,
                     EncoderSettings {
+                        area,
                         input,
                         output,
                         fps,
@@ -582,8 +650,12 @@ impl Sink {
                     shared.encoder_ready.clone(),
                     shared.outputs.clone(),
                 )?;
+                if let Some(camera) = &rec.camera {
+                    crate::camera::first_overlay(camera, &created);
+                }
                 *shared.encoder.lock().unwrap() = Some(created);
                 *shared.sizes.lock().unwrap() = Some((input, output));
+                *shared.recorded_area.lock().unwrap() = Some(area);
                 encoder = shared.encoder.lock().unwrap();
             }
             if let Some(enc) = encoder.as_ref() {
@@ -598,10 +670,17 @@ impl Sink {
             && let Some(next) = crate::capture::next_preview_deadline(Instant::now(), self.next_preview, interval, self.flags.fps)
         {
             self.next_preview = Some(next);
-            let _ = self.update_preview(device, context, texture, desc);
+            // Not made while another window hides the whole window: looked at whenever one is
+            // due, so pictures come again with the first due once it shows.
+            if covered(shared.window.load(Ordering::Relaxed)) {
+                shared.preview_stale.store(true, Ordering::Release);
+            } else {
+                let _ = self.update_preview(device, context, texture, desc);
+            }
         } else if hidden {
-            // Nothing draws the preview meanwhile: its copy is not kept.
+            // Nothing draws the preview meanwhile: its copies are not kept.
             self.staging = None;
+            self.shrinker = None;
             if kept && self.flags.preview_interval.is_some() {
                 shared.preview_stale.store(true, Ordering::Release);
             }
@@ -625,22 +704,56 @@ impl Sink {
         desc: D3D11_TEXTURE2D_DESC,
     ) -> Result<(), BoxError> {
         let _p = crate::profiler::scope("capture/preview");
+        let width = self.flags.shared.preview_width.load(Ordering::Relaxed);
+        let pixels = match self.shrunk(device, context, texture, &desc, width) {
+            Some(pixels) => Some(pixels),
+            None => preview_pixels(device, context, texture, desc, width, &mut self.staging)?,
+        };
         let shared = &self.flags.shared;
-        let width = shared.preview_width.load(Ordering::Relaxed);
-        if let Some((rgba, size)) = preview_pixels(device, context, texture, desc, width, &mut self.staging)? {
+        if let Some((rgba, size)) = pixels {
             let mut preview = shared.preview.lock().unwrap();
-            replace_preview(&mut preview, rgba, size);
+            let changed = crate::capture::set_preview(&mut preview, rgba, size);
             shared.preview_stale.store(false, Ordering::Release);
             drop(preview);
-            if let Some(ctx) = &shared.repaint {
+            if changed && let Some(ctx) = &shared.repaint {
                 crate::capture::repaint_for_picture(ctx);
             }
         }
         Ok(())
     }
+
+    /// The preview picture made on the graphics card, if it can.
+    fn shrunk(&mut self, device: &ID3D11Device, context: &ID3D11DeviceContext, texture: &ID3D11Texture2D, desc: &D3D11_TEXTURE2D_DESC, width: usize) -> Option<PreviewPixels> {
+        let (pw, ph) = preview_size((desc.Width as usize, desc.Height as usize), width)?;
+        if self.no_shrinker {
+            return None;
+        }
+        // A duplication made again can come with another device.
+        if !self.shrinker.as_ref().is_some_and(|s| s.0.is_for(device)) {
+            self.shrinker = Shrinker::new(device).map(Com);
+        }
+        let shrunk = self.shrinker.as_mut().map(|s| s.0.shrink(context, texture, desc, (pw as u32, ph as u32)));
+        match shrunk {
+            Some(Ok(rgba)) => Some((rgba, [pw, ph])),
+            _ => {
+                self.shrinker = None;
+                self.no_shrinker = true;
+                None
+            }
+        }
+    }
 }
 
 type PreviewPixels = (Vec<u8>, [usize; 2]);
+
+/// The size a `w` x `h` picture is previewed at, `preview_width` wide but not wider than itself.
+fn preview_size((w, h): (usize, usize), preview_width: usize) -> Option<(usize, usize)> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let pw = preview_width.clamp(64.min(w), w);
+    Some((pw, (h * pw / w).max(1)))
+}
 
 fn preview_pixels(
     device: &ID3D11Device,
@@ -651,9 +764,7 @@ fn preview_pixels(
     staging: &mut Option<Com<ID3D11Texture2D>>,
 ) -> Result<Option<PreviewPixels>, BoxError> {
     let (w, h) = (desc.Width as usize, desc.Height as usize);
-    if w == 0 || h == 0 {
-        return Ok(None);
-    }
+    let Some((pw, ph)) = preview_size((w, h), preview_width) else { return Ok(None) };
     let same = staging.as_ref().is_some_and(|s| {
         let mut have = D3D11_TEXTURE2D_DESC::default();
         unsafe { s.0.GetDesc(&mut have) };
@@ -669,8 +780,6 @@ fn preview_pixels(
     }
     let staging = &staging.as_ref().expect("set above").0;
     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-    let pw = preview_width.clamp(64.min(w), w);
-    let ph = (h * pw / w).max(1);
     let rgba = unsafe {
         context.CopyResource(staging, texture);
         context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
@@ -681,11 +790,6 @@ fn preview_pixels(
         rgba
     };
     Ok(Some((rgba, [pw, ph])))
-}
-
-fn replace_preview(preview: &mut Option<PreviewFrame>, rgba: Vec<u8>, size: [usize; 2]) {
-    let seq = preview.as_ref().map_or(0, |p| p.seq + 1);
-    *preview = Some(PreviewFrame { size, rgba, seq });
 }
 
 /// One readback at a time, including when switching capture sessions.
@@ -705,7 +809,7 @@ fn refresh_preview(shared: &Shared) {
         if shared.preview_hidden.load(Ordering::Acquire) {
             shared.preview_stale.store(true, Ordering::Release);
         } else if preview.as_ref().map(|p| p.seq) == previous_seq {
-            replace_preview(&mut preview, rgba, size);
+            crate::capture::set_preview(&mut preview, rgba, size);
         }
     }
 }
@@ -752,7 +856,7 @@ impl Session {
         // exclusive full screen as one frozen picture. It is used where duplication cannot start.
         if let SourceId::Monitor(monitor) = opts.source {
             let mut sink = Sink::new(flags(&opts, &shared));
-            let on_frame = Box::new(move |device: &_, context: &_, texture: &_| sink.frame(device, context, texture));
+            let on_frame = Box::new(move |device: &_, context: &_, texture: &_| sink.frame(device, context, texture, true));
             let repaint = shared.repaint.clone();
             let on_end = Box::new(move || {
                 if let Some(ctx) = repaint {
@@ -784,6 +888,11 @@ impl Session {
     /// Size of the source, once a frame has arrived.
     pub fn source_size(&self) -> Option<(u32, u32)> {
         self.shared.last_frame.lock().unwrap().as_ref().map(|l| l.0.size)
+    }
+
+    /// The size the recording was set up for, once its encoder exists.
+    pub fn recorded_area(&self) -> Option<(u32, u32)> {
+        *self.shared.recorded_area.lock().unwrap()
     }
 
     /// The newest captured frame as RGBA pixels: (width, height, pixels).
@@ -844,11 +953,22 @@ fn keep_last_frame(
     device: &ID3D11Device,
     context: &ID3D11DeviceContext,
     source: &ID3D11Texture2D,
+    lasting: bool,
 ) -> windows::core::Result<()> {
     let mut desc = D3D11_TEXTURE2D_DESC::default();
     unsafe { source.GetDesc(&mut desc) };
     let mut last = shared.last_frame.lock().unwrap();
-    if last.as_ref().is_none_or(|l| l.0.size != (desc.Width, desc.Height)) {
+    if lasting {
+        // A whole frame less on the graphics card (8 MB at 1080p, 33 MB at 4K), and no copy of
+        // every frame. Read through the same context, whose lock keeps it whole.
+        if last.as_ref().is_none_or(|l| l.0.texture != *source) {
+            let _ = unsafe { context.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true) };
+            let (device, context, texture) = (device.clone(), context.clone(), source.clone());
+            *last = Some(Com(LastFrame { device, context, texture, size: (desc.Width, desc.Height), copy: false }));
+        }
+        return Ok(());
+    }
+    if last.as_ref().is_none_or(|l| !l.0.copy || l.0.size != (desc.Width, desc.Height) || l.0.device != *device) {
         let size = (desc.Width, desc.Height);
         desc.Usage = D3D11_USAGE_DEFAULT;
         (desc.BindFlags, desc.CPUAccessFlags, desc.MiscFlags) = (0, 0, 0);
@@ -860,7 +980,7 @@ fn keep_last_frame(
         }
         let texture = texture.expect("CreateTexture2D returned no texture");
         let (device, context) = (device.clone(), context.clone());
-        *last = Some(Com(LastFrame { device, context, texture, size }));
+        *last = Some(Com(LastFrame { device, context, texture, size, copy: true }));
     }
     let last = &last.as_ref().expect("set above").0;
     unsafe { last.context.CopyResource(&last.texture, source) };
@@ -975,6 +1095,10 @@ mod tests {
 
     use super::*;
 
+    /// Held by the tests that put windows on top of the screen: run together, each would see the
+    /// other's windows over its own.
+    static ON_TOP: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn the_executable_of_a_process_is_named() {
         let exe = std::env::current_exe().unwrap();
@@ -1005,10 +1129,10 @@ mod tests {
         let mut sink = Sink::new(Flags { shared: shared.clone(), record: None, fps: 15, preview_interval: Some(Duration::from_millis(67)) });
         let color = || shared.preview.lock().unwrap().as_ref().map(|p| p.rgba.clone());
 
-        sink.frame(&device, &context, &make_texture([255, 0, 0, 255])).unwrap();
+        sink.frame(&device, &context, &make_texture([255, 0, 0, 255]), false).unwrap();
         assert_eq!(color().as_deref(), Some([0, 0, 255, 255].as_slice()));
         shared.preview_hidden.store(true, Ordering::Release);
-        sink.frame(&device, &context, &make_texture([0, 255, 0, 255])).unwrap();
+        sink.frame(&device, &context, &make_texture([0, 255, 0, 255]), false).unwrap();
         assert_eq!(color().as_deref(), Some([0, 0, 255, 255].as_slice()));
         shared.preview_hidden.store(false, Ordering::Release);
         session.refresh_preview_if_needed();
@@ -1018,6 +1142,43 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(color().as_deref(), Some([0, 255, 0, 255].as_slice()));
+    }
+
+    #[test]
+    fn a_lasting_picture_is_kept_without_a_copy_and_never_copied_into() {
+        use windows::Win32::Graphics::Direct3D11::D3D11_SUBRESOURCE_DATA;
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+
+        let Ok((device, context)) = create_d3d_device() else {
+            return eprintln!("skipped, no D3D11 device");
+        };
+        let make_texture = |bgra: [u8; 4]| {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: 1, Height: 1, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, ..Default::default()
+            };
+            let data = D3D11_SUBRESOURCE_DATA { pSysMem: bgra.as_ptr().cast(), SysMemPitch: 4, SysMemSlicePitch: 0 };
+            let mut texture = None;
+            unsafe { device.CreateTexture2D(&desc, Some(&data), Some(&mut texture)) }.unwrap();
+            texture.unwrap()
+        };
+        let shared = Arc::new(Shared::new(None));
+        let session = Session { control: None, shared: shared.clone() };
+        let mut sink = Sink::new(Flags { shared: shared.clone(), record: None, fps: 15, preview_interval: None });
+        let kept = || shared.last_frame.lock().unwrap().as_ref().map(|l| l.0.texture.clone());
+
+        // A duplication's picture: kept as it is.
+        let picture = make_texture([255, 0, 0, 255]);
+        sink.frame(&device, &context, &picture, true).unwrap();
+        assert!(kept() == Some(picture.clone()), "kept without a copy");
+        assert_eq!(session.snapshot().unwrap(), (1, 1, vec![0, 0, 255, 255]));
+        // Then a Windows Graphics Capture frame (a window that stopped filling its screen): copied
+        // into a texture of its own, not into the duplication's picture.
+        sink.frame(&device, &context, &make_texture([0, 255, 0, 255]), false).unwrap();
+        assert!(kept().is_some_and(|k| k != picture));
+        assert_eq!(session.snapshot().unwrap(), (1, 1, vec![0, 255, 0, 255]));
+        let duplicated = LastFrame { device: device.clone(), context: context.clone(), texture: picture, size: (1, 1), copy: false };
+        assert_eq!(read_back(&duplicated).unwrap(), (1, 1, vec![0, 0, 255, 255]), "the duplication's picture is unchanged");
     }
 
     #[test]
@@ -1040,10 +1201,85 @@ mod tests {
     }
 
     #[test]
+    fn a_window_is_covered_only_by_one_solid_window_over_all_of_it() {
+        // Skipped where no window can show on top (a session with no desktop). Small windows
+        // flash in a corner of the screen for a moment.
+        let _on_top = ON_TOP.lock().unwrap_or_else(|e| e.into_inner());
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow,
+            WINDOW_EX_STYLE, WS_EX_TOPMOST, WS_POPUP, HWND_TOPMOST,
+        };
+        use windows::core::w;
+        unsafe {
+            let popup = |ex: WINDOW_EX_STYLE, x, y, w, h| {
+                let window = CreateWindowExW(WS_EX_TOPMOST | ex, w!("STATIC"), w!("covered test"), WS_POPUP, x, y, w, h, None, None, None, None).ok()?;
+                let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+                Some(window)
+            };
+            let Some(ours) = popup(WINDOW_EX_STYLE(0), 100, 100, 200, 150) else {
+                return eprintln!("skipped, no window can be made here");
+            };
+            let ours_id = ours.0 as isize;
+            // The test's windows are all of this process: as another program's.
+            let covered = || covered_but_for(ours_id, 0);
+            if covered() {
+                let _ = DestroyWindow(ours);
+                return eprintln!("skipped, another window stays on top here");
+            }
+            let check = |ex: WINDOW_EX_STYLE, x, y, w, h| {
+                let other = popup(ex, x, y, w, h).unwrap();
+                let result = covered();
+                let _ = DestroyWindow(other);
+                result
+            };
+            let whole = check(WINDOW_EX_STYLE(0), 80, 80, 300, 250);
+            let exactly = check(WINDOW_EX_STYLE(0), 100, 100, 200, 150);
+            let part = check(WINDOW_EX_STYLE(0), 80, 80, 300, 100);
+            let layered = check(WS_EX_LAYERED, 80, 80, 300, 250);
+            let tool = check(WS_EX_TOOLWINDOW, 80, 80, 300, 250);
+            let own = {
+                let other = popup(WINDOW_EX_STYLE(0), 80, 80, 300, 250).unwrap();
+                let result = covered_but_for(ours_id, GetCurrentProcessId());
+                let _ = DestroyWindow(other);
+                result
+            };
+            // Two windows covering half each: strict, so not covered.
+            let halves = {
+                let left = popup(WINDOW_EX_STYLE(0), 80, 80, 130, 250).unwrap();
+                let right = popup(WINDOW_EX_STYLE(0), 200, 80, 130, 250).unwrap();
+                let result = covered();
+                let _ = (DestroyWindow(left), DestroyWindow(right));
+                result
+            };
+            // A window under it covers nothing.
+            let below = {
+                let other = popup(WINDOW_EX_STYLE(0), 80, 80, 300, 250).unwrap();
+                let _ = SetWindowPos(ours, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let result = covered();
+                let _ = DestroyWindow(other);
+                result
+            };
+            let _ = DestroyWindow(ours);
+            let closed = covered();
+            assert!(whole, "a window over all of it");
+            assert!(exactly, "a window over exactly it");
+            assert!(!part, "a window over part of it");
+            assert!(!layered, "a layered window, which may be seen through");
+            assert!(!tool, "a tool window");
+            assert!(!own, "a window of the same program");
+            assert!(!halves, "two windows over half of it each");
+            assert!(!below, "a window under it");
+            assert!(!closed, "a closed window");
+            assert!(!covered_but_for(0, 0), "no window");
+        }
+    }
+
+    #[test]
     fn a_window_fills_its_screen_only_alone_on_it() {
         // Its screen is duplicated instead of the window only then: another window on that screen
         // would be in the recording. Skipped where no window can show on top (a session with no
         // desktop). A full-screen window flashes for a moment.
+        let _on_top = ON_TOP.lock().unwrap_or_else(|e| e.into_inner());
         use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
         use windows::Win32::UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, SW_HIDE, SW_MINIMIZE, SW_RESTORE, ShowWindow, WINDOW_EX_STYLE, WS_EX_TOOLWINDOW,

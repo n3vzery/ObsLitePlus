@@ -2,7 +2,7 @@
   Per-user installer for obs-lite-plus: no administrator rights needed. Installs to
   %LOCALAPPDATA%\Programs\ObsLitePlus with a Start menu shortcut and, if chosen, a desktop one.
 
-  Build (see docs/RELEASING.md):
+  Build (installer/build.ps1 runs this; the release build calls it):
     wix build installer/obs-lite-plus.wxs -arch x64 -ext WixToolset.UI.wixext
       -d Version=X.Y.Z -d BinDir=<folder with obs-lite-plus.exe, LICENSE, THIRD-PARTY-LICENSES.html>
       -d Icon=<icon.ico written by build.rs, in target/release/build/obs-lite-plus-*/out>
@@ -13,7 +13,7 @@
        This fork uses a new UpgradeCode (the upstream one was
        19D574EC-41A6-43BC-AFEA-67AA6A48D8FE), so ObsLitePlus installs side by side with
        upstream ObsLite instead of replacing it. -->
-  <Package Name="ObsLitePlus" Manufacturer="sambukuper" Version="$(var.Version)" Language="1033"
+  <Package Name="ObsLitePlus" Manufacturer="n3vzery" Version="$(var.Version)" Language="1033"
            UpgradeCode="E813795A-236E-4774-AA82-30B020BBE2BE" Scope="perUser">
     <SummaryInformation Description="ObsLitePlus $(var.Version) installer" />
     <!-- Same-version upgrades too: a rebuilt package of one version replaces the other instead of
@@ -23,7 +23,7 @@
 
     <Icon Id="ObsLitePlus.ico" SourceFile="$(var.Icon)" />
     <Property Id="ARPPRODUCTICON" Value="ObsLitePlus.ico" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/sambukuper/ObsLitePlus" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/n3vzery/ObsLitePlus" />
     <Property Id="ARPNOMODIFY" Value="1" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
 
@@ -47,7 +47,7 @@
       <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
       <RemoveFolder Id="RemoveUserPrograms" Directory="UserPrograms" On="uninstall" />
       <!-- Written by the app the first time it shows a notification (see win/sys.rs). -->
-      <RemoveRegistryKey Root="HKCU" Key="Software\Classes\AppUserModelId\io.github.sambukuper.ObsLitePlus" Action="removeOnUninstall" />
+      <RemoveRegistryKey Root="HKCU" Key="Software\Classes\AppUserModelId\io.github.n3vzery.ObsLitePlus" Action="removeOnUninstall" />
     </Component>
 
     <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">

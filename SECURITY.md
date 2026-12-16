@@ -3,13 +3,13 @@
 ## Reporting a vulnerability
 
 Report vulnerabilities privately through
-[GitHub private vulnerability reporting](https://github.com/sambukuper/ObsLitePlus/security/advisories/new).
+[GitHub private vulnerability reporting](https://github.com/n3vzery/ObsLitePlus/security/advisories/new).
 **Do not open a public issue.**
 
 Please include the obs-lite-plus version (or commit), your Windows version,
 the steps to reproduce and what an attacker gains. obs-lite-plus is maintained by one person on
-a best-effort basis, so there is no guaranteed response time; you will get an answer in the
-advisory thread.
+a best-effort basis: the aim is a first answer in the advisory thread within 14 days, but there
+is no guaranteed time for a fix.
 
 ## Supported versions
 
@@ -61,5 +61,14 @@ Out of scope:
 
 obs-lite-plus has not been audited. Most of the code was written with an AI coding assistant and has had
 no independent review. It uses `unsafe` Rust to call Windows APIs directly (Direct3D 11, Media
-Foundation, COM and a few Win32 functions), all in `src/win/`. Dependencies are
-checked for RustSec advisories and licenses with `cargo deny` on every pull request.
+Foundation, COM and a few Win32 functions), all in `src/win/`.
+
+Automated checks, none of which replaces a review:
+
+- Dependencies: RustSec advisories (vulnerable, unmaintained, unsound or yanked releases) and
+  licenses with `cargo deny` on every pull request, and advisories again once a week.
+- Code: GitHub CodeQL static analysis of the Rust code and of the workflows, on every pull
+  request and once a week.
+- The start-up repair of a recording (`src/mp4.rs`) is fuzzed with cargo-fuzz: on pull requests
+  that change it and twenty minutes once a week (`fuzz/`).
+- The CI workflows are linted with `zizmor`.

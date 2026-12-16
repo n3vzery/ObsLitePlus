@@ -1,7 +1,10 @@
 //! Brazilian Portuguese.
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("General", "Geral"),
+    ("Audio", "Áudio"),
     ("Could not save the settings: {}", "Não foi possível salvar as configurações: {}"),
+    ("Could not read the settings: {}. The defaults are used until ObsLitePlus restarts.", "Não foi possível ler as configurações: {}. As padrão são usadas até reiniciar o ObsLitePlus."),
     ("Check for updates…", "Verificar atualizações…"),
     ("Checking for updates…", "Verificando atualizações…"),
     ("ObsLitePlus is up to date.", "O ObsLitePlus está atualizado."),
@@ -43,6 +46,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Windows stopped capturing this window. Use Display Capture instead.",
         "O Windows parou de capturar esta janela. Use a Captura de monitor.",
+    ),
+    (
+        "macOS stopped capturing this window. Use Display Capture instead.",
+        "O macOS parou de capturar esta janela. Use a Captura de monitor.",
     ),
     ("Start / Stop Recording", "Iniciar / Parar gravação"),
     ("Pause / Resume Recording", "Pausar / Retomar gravação"),
@@ -189,7 +196,9 @@ pub const TEXT: &[(&str, &str)] = &[
     ("the camera stopped sending pictures", "a câmera parou de enviar imagens"),
     ("the audio input stopped sending sound", "a entrada de áudio parou de enviar som"),
     ("Standard Quality, Small File Size", "Qualidade padrão, arquivo pequeno"),
+    ("Good Quality, Small-Medium File Size", "Boa qualidade, arquivo pequeno a médio"),
     ("High Quality, Medium File Size", "Alta qualidade, arquivo médio"),
+    ("Very High Quality, Medium-Large File Size", "Qualidade muito alta, arquivo médio a grande"),
     ("Indistinguishable Quality, Large File Size", "Qualidade indistinguível, arquivo grande"),
     ("Native", "Nativa"),
         ("camera not found", "câmera não encontrada"),
@@ -214,4 +223,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Show notifications", "Mostrar notificações"),
     ("Enable Preview", "Ativar pré-visualização"),
     ("Preview disabled · right-click to enable it", "Pré-visualização desativada · clique com o botão direito para ativá-la"),
+
+    // macOS
 ];

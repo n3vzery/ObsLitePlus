@@ -50,6 +50,26 @@ impl Storage for File {
     }
 }
 
+/// A file in memory, for the tests and the fuzz target.
+#[cfg(any(test, fuzzing))]
+impl Storage for io::Cursor<Vec<u8>> {
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.get_mut().truncate(len as usize);
+        Ok(())
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The start-up repair of a file held in memory, for the fuzz target in `fuzz/` (which builds
+/// with `--cfg fuzzing`) and the tests of our own writer (`fmp4`).
+#[cfg(any(fuzzing, all(test, any(windows, target_os = "macos"))))]
+pub fn repair_in_memory(file: Vec<u8>) -> io::Result<bool> {
+    convert(&mut io::Cursor::new(file), true)
+}
+
 fn invalid(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("fragmented MP4: {what}"))
 }
@@ -878,17 +898,6 @@ pub(crate) mod tests {
         (0..count).map(|i| (file[positions[i]..positions[i] + sizes[i] as usize].to_vec(), durations[i], sync[i], offsets[i])).collect()
     }
 
-    impl Storage for Cursor<Vec<u8>> {
-        fn truncate(&mut self, len: u64) -> io::Result<()> {
-            self.get_mut().truncate(len as usize);
-            Ok(())
-        }
-
-        fn sync(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
     /// A file in memory that logs what is done to it, and can stop working after some writes,
     /// as when obs-lite-plus is stopped in the middle.
     struct Logged {
@@ -1173,7 +1182,7 @@ pub(crate) mod tests {
     #[test]
     fn a_recording_still_being_written_is_not_repaired() {
         let (original, _, _) = fragmented();
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-busy-{}.mp4", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-busy-{}.mp4", std::process::id()));
         std::fs::write(&path, &original).unwrap();
         // Another obs-lite-plus writing it holds this lock until it finishes the file.
         let writer = File::open(&path).unwrap();
@@ -1189,9 +1198,10 @@ pub(crate) mod tests {
     #[cfg(windows)]
     #[test]
     fn a_recording_open_for_writing_elsewhere_is_not_repaired() {
-        // Media Foundation takes no lock on the file it writes: being open for writing is the sign.
+        // On Windows our writer takes no lock on the file it writes (nor did Media Foundation's):
+        // being open for writing is the sign.
         let (original, _, _) = fragmented();
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-open-{}.mp4", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-open-{}.mp4", std::process::id()));
         std::fs::write(&path, &original).unwrap();
         let writer = OpenOptions::new().write(true).open(&path).unwrap();
         let result = repair(&path);

@@ -1,7 +1,10 @@
 //! Italian.
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("General", "Generale"),
+    ("Audio", "Audio"),
     ("Could not save the settings: {}", "Impossibile salvare le impostazioni: {}"),
+    ("Could not read the settings: {}. The defaults are used until ObsLitePlus restarts.", "Impossibile leggere le impostazioni: {}. Si usano quelle predefinite fino al riavvio di ObsLitePlus."),
     ("Check for updates…", "Controlla aggiornamenti…"),
     ("Checking for updates…", "Ricerca aggiornamenti…"),
     ("ObsLitePlus is up to date.", "ObsLitePlus è aggiornato."),
@@ -43,6 +46,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Windows stopped capturing this window. Use Display Capture instead.",
         "Windows ha interrotto la cattura di questa finestra. Usa invece Cattura schermo.",
+    ),
+    (
+        "macOS stopped capturing this window. Use Display Capture instead.",
+        "macOS ha interrotto la cattura di questa finestra. Usa invece Cattura schermo.",
     ),
     ("Start / Stop Recording", "Avvia / Ferma registrazione"),
     ("Pause / Resume Recording", "Pausa / Riprendi registrazione"),
@@ -189,7 +196,9 @@ pub const TEXT: &[(&str, &str)] = &[
     ("the camera stopped sending pictures", "la fotocamera ha smesso di inviare immagini"),
     ("the audio input stopped sending sound", "l'ingresso audio non invia più suono"),
     ("Standard Quality, Small File Size", "Qualità standard, file piccolo"),
+    ("Good Quality, Small-Medium File Size", "Buona qualità, file piccolo-medio"),
     ("High Quality, Medium File Size", "Alta qualità, file medio"),
+    ("Very High Quality, Medium-Large File Size", "Qualità molto alta, file medio-grande"),
     ("Indistinguishable Quality, Large File Size", "Qualità indistinguibile, file grande"),
     ("Native", "Nativa"),
         ("camera not found", "fotocamera non trovata"),
@@ -214,4 +223,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Show notifications", "Mostra notifiche"),
     ("Enable Preview", "Abilita anteprima"),
     ("Preview disabled · right-click to enable it", "Anteprima disattivata · clic destro per attivarla"),
+
+    // macOS
 ];

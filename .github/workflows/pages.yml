@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  SITE: https://sambukuper.github.io/ObsLitePlus/
+  SITE: https://n3vzery.github.io/ObsLitePlus/
   # IndexNow key. It is public by design: search engines check that the site serves it.
   INDEXNOW_KEY: 4f75c97aaf53dd96f4ae70c4cc903eb8
 
@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: write
+      actions: write # to start pages.yml on main (workflow_dispatch)
     steps:
       - name: Deploy from main instead
         env:

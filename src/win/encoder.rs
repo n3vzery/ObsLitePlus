@@ -1,14 +1,13 @@
-﻿//! Hardware H.264 encoder producing constant-frame-rate MP4.
+//! Hardware H.264 encoder producing constant-frame-rate MP4.
 //!
 //! Windows Graphics Capture only delivers frames when the screen changes, so the capture side
 //! (and the webcam) just draw into a GPU "canvas" texture. Like OBS's video thread, a producer
 //! thread converts the canvas to NV12 at the output size every 1/fps of recording time and
-//! queues it; the hardware encoder of the same GPU takes frames from the queue, and the
-//! encoded packets are written to the MP4 (see `mf`). Pausing leaves the time out of the file
+//! queues it; the hardware encoder of the same GPU takes frames from the queue (see `mf`), and
+//! the encoded packets are written to the MP4 (see `fmp4`). Pausing leaves the time out of the file
 //! only (see `media::Outputs`), so the replay buffer goes on.
 
 use std::collections::VecDeque;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -22,7 +21,6 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11Query, ID3D11RenderTargetView, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::Media::MediaFoundation::IMFMediaType;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::{BOOL, Interface};
 
@@ -30,12 +28,14 @@ use crate::camera::{self, PixelRect, Place};
 use crate::capture::{Placement, placement};
 use crate::config::Transform;
 use crate::i18n::tr;
-use crate::media::{self, Clock, Muxer, Packet, TICKS_PER_SECOND};
-use super::mf::{Aac, Converter, H264, Media, Mp4, Scaler, VideoEvent};
+use crate::fmp4::{Format, Mp4};
+use crate::media::{self, Clock, Packet, TICKS_PER_SECOND};
+use super::mf::{AAC_BITRATE, Aac, Converter, H264, Media, Scaler, VideoEvent};
 pub use super::mf::list_hardware_encoders_early;
 
-/// Queued NV12 frames (200 ms at 60 fps, about 3 MB each at 1080p). If the encoder falls
-/// further behind, the oldest queued frame is dropped and counted as lagged.
+/// Queued NV12 frames (200 ms at 60 fps, about 3 MB each at 1080p), made as they are first
+/// needed. If the encoder falls further behind, the oldest queued frame is dropped and counted
+/// as lagged.
 const FRAME_TEXTURES: usize = 12;
 /// Frames kept out of reuse after the encoder takes them: it reads them on another GPU engine
 /// and does not report when it is done.
@@ -45,6 +45,8 @@ const IN_FLIGHT: usize = 4;
 const STOP_WAIT: Duration = Duration::from_secs(10);
 
 pub struct EncoderSettings {
+    /// The recorded part of the source, the frame the recording was set up for.
+    pub area: (u32, u32),
     pub input: (u32, u32),
     pub output: (u32, u32),
     pub fps: u32,
@@ -66,28 +68,8 @@ pub struct Com<T>(pub T);
 unsafe impl<T> Send for Com<T> {}
 unsafe impl<T> Sync for Com<T> {}
 
-pub type Outputs = media::Outputs<Com<Mp4>>;
-pub type PendingFile = media::PendingFile<Com<Mp4>>;
-
-/// The MP4 writer of Media Foundation, for the shared outputs (`media`).
-impl Muxer for Com<Mp4> {
-    type Format = Com<IMFMediaType>;
-
-    fn create(path: &Path, video: &Self::Format, audio: Option<&Self::Format>, start: i64) -> Result<Self, String> {
-        // Replays are saved from a thread of their own.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        Mp4::create(path, &video.0, audio.map(|a| &a.0), start).map(Com).map_err(|e| e.to_string())
-    }
-
-    fn write(&self, video: bool, packet: &Packet) -> Result<(), String> {
-        let _p = crate::profiler::scope("mux/write");
-        self.0.write(video, packet).map_err(|e| e.to_string())
-    }
-
-    fn finish(self) -> Result<(), String> {
-        self.0.finish().map_err(|e| e.to_string())
-    }
-}
+pub type Outputs = media::Outputs<Mp4>;
+pub type PendingFile = media::PendingFile<Mp4>;
 
 /// The picture being recorded: capture plus webcam, at the capture (or region) size.
 struct Canvas {
@@ -99,6 +81,9 @@ struct Canvas {
     converted: Com<ID3D11Query>,
     /// Set once the first frame has been drawn.
     ready: AtomicBool,
+    /// Counts what is drawn on the canvas (a frame, the webcam), under `lock`: a frame due when
+    /// it has not changed since the last conversion is that conversion again.
+    drawn: AtomicU64,
     /// Keeps each group of GPU commands (a frame with its overlay, or a conversion) together.
     lock: Mutex<()>,
 }
@@ -188,13 +173,16 @@ impl Canvas {
     /// Converts the canvas into NV12 frame `slot` and waits until the GPU has done it: the
     /// hardware encoder reads the frame on another GPU engine, without waiting for this
     /// context, so handing it over earlier showed up as half-drawn frames. A GPU that cannot
-    /// convert fails the recording: its frames would be empty (green).
-    fn snapshot(&self, slot: usize) -> windows::core::Result<()> {
+    /// convert fails the recording: its frames would be empty (green). Returns `drawn` as it was
+    /// converted.
+    fn snapshot(&self, slot: usize) -> windows::core::Result<u64> {
         let _p = crate::profiler::scope("encoder/snapshot");
         let ctx = &self.context.0;
+        let drawn;
         unsafe {
             {
                 let _gpu = self.lock.lock().unwrap();
+                drawn = self.drawn.load(Ordering::Relaxed);
                 self.converter.0.convert(slot)?;
                 ctx.End(&self.converted.0);
                 ctx.Flush();
@@ -208,7 +196,7 @@ impl Canvas {
                 thread::sleep(Duration::from_millis(1));
             }
         }
-        Ok(())
+        Ok(drawn)
     }
 }
 
@@ -232,6 +220,8 @@ pub struct Encoder {
     inner: Arc<Inner>,
     audio_tx: Option<Sender<Vec<u8>>>,
     threads: Vec<JoinHandle<()>>,
+    /// The recorded part of the source, the frame the recording was set up for.
+    area: (u32, u32),
     input: (u32, u32),
     device: Com<ID3D11Device>,
     /// Where the webcam goes; it can move while recording (see `set_overlay_place`).
@@ -277,11 +267,7 @@ impl Encoder {
             .map_err(|e| tr!("no se pudo iniciar el codificador H.264: {}", "could not start the H.264 encoder: {}", e))?;
         let encoder_name = h264.name.clone();
         let aac = if s.audio { Some(Aac::new().map_err(|e| e.to_string())?) } else { None };
-        let audio_format = match &aac {
-            Some(aac) => Some(Com(aac.output_type().map_err(|e| e.to_string())?)),
-            None => None,
-        };
-        outputs.lock().unwrap().set_audio_format(audio_format);
+        outputs.lock().unwrap().set_audio_format(aac.as_ref().map(|_| Format::aac(AAC_BITRATE)));
         let canvas = create_canvas(device, s.input, s.output).map_err(|e| e.to_string())?;
         let inner = Arc::new(Inner {
             canvas,
@@ -337,6 +323,7 @@ impl Encoder {
             inner,
             audio_tx: s.audio.then_some(audio_tx),
             threads,
+            area: s.area,
             input: s.input,
             device: Com(device.clone()),
             overlay: Mutex::new(s.overlay),
@@ -382,6 +369,7 @@ impl Encoder {
             }
             // No Flush here: Canvas::snapshot flushes once per produced frame.
         }
+        canvas.drawn.fetch_add(1, Ordering::Release);
         canvas.ready.store(true, Ordering::Release);
     }
 
@@ -391,7 +379,7 @@ impl Encoder {
         let mut scaler = self.scaler.lock().unwrap();
         if scaler.as_ref().is_none_or(|(made_for, _)| *made_for != size) {
             let canvas = &self.inner.canvas.texture.0;
-            let made = Scaler::new(&self.device.0, canvas, size, self.input, place(size, self.input, self.transform)).ok().map(Com);
+            let made = Scaler::new(&self.device.0, canvas, size, self.input, place(size, self.input, self.transform, self.area)).ok().map(Com);
             *scaler = Some((size, made));
         }
         let Some((_, Some(scaler))) = scaler.as_ref() else { return false };
@@ -418,19 +406,21 @@ impl Encoder {
         if let Some(overlay) = self.overlay_texture.lock().unwrap().take() {
             overlay.restore_under(&canvas.context.0, &canvas.texture.0);
             unsafe { canvas.context.0.Flush() };
+            canvas.drawn.fetch_add(1, Ordering::Release);
         }
     }
 
     /// Takes a webcam picture already scaled to `rect` (see `overlay_rect`) and draws it onto
     /// the canvas right away, so the camera keeps moving while the screen does not.
-    pub fn push_overlay(&self, rect: PixelRect, pixels: &[u8]) {
+    pub fn push_overlay(&self, rect: PixelRect, pixels: Vec<u8>) {
         let _p = crate::profiler::scope("encoder/push_overlay");
         let canvas = &self.inner.canvas;
         // In the same order as `push_frame`, which runs on another thread.
         let _gpu = canvas.lock.lock().unwrap();
         let ready = canvas.ready.load(Ordering::Acquire);
         let mut overlay = self.overlay_texture.lock().unwrap();
-        draw_overlay(&self.device.0, &canvas.context.0, &canvas.texture.0, ready, &mut overlay, rect, pixels);
+        draw_overlay(&self.device.0, &canvas.context.0, &canvas.texture.0, ready, &mut overlay, rect, &pixels);
+        canvas.drawn.fetch_add(1, Ordering::Release);
     }
 
     pub fn name(&self) -> &str {
@@ -483,13 +473,19 @@ impl Drop for Encoder {
     }
 }
 
-/// Where a `picture`-sized frame goes on a `canvas`-sized one: Fit scales it down to fit,
+/// Where a `size`-sized frame goes on a `canvas`-sized one: Fit scales it down to fit,
 /// never up, centred (the current behaviour); Stretch fills the whole canvas, stretching
-/// non-uniformly when the shapes differ, as in OBS's Transform > Stretch to screen.
-fn place(size: (u32, u32), canvas: (u32, u32), mode: Transform) -> RECT {
-    match mode {
-        Transform::Fit => fit(size, canvas),
-        Transform::Stretch => RECT { left: 0, top: 0, right: canvas.0 as i32, bottom: canvas.1 as i32 },
+/// non-uniformly when the shapes differ, as in OBS's Transform > Stretch to screen, but
+/// only for the frame the recording was set up for (`area`). A window resized while
+/// recording no longer matches it, and filling the canvas would squash a widened window
+/// or blow up a shrunk one, so it is fitted like Fit instead and keeps its shape. The
+/// frame size is made even before the comparison: `area` is always even, so an odd-sized
+/// window matches the setup size it is.
+fn place(size: (u32, u32), canvas: (u32, u32), mode: Transform, area: (u32, u32)) -> RECT {
+    if mode == Transform::Stretch && (size.0 & !1, size.1 & !1) == area {
+        RECT { left: 0, top: 0, right: canvas.0 as i32, bottom: canvas.1 as i32 }
+    } else {
+        fit(size, canvas)
     }
 }
 
@@ -543,19 +539,29 @@ fn create_canvas(device: &ID3D11Device, (w, h): (u32, u32), output: (u32, u32)) 
         converter: Com(converter),
         converted: Com(converted.expect("CreateQuery returned no query")),
         ready: AtomicBool::new(false),
+        drawn: AtomicU64::new(0),
         lock: Mutex::new(()),
     })
 }
 
-/// The video thread: every 1/fps of recording time, converts the canvas into the queue.
+/// The video thread: every 1/fps of recording time, converts the canvas into the queue. A
+/// canvas nothing was drawn on since the last conversion (a still screen sends no frames) is
+/// queued again from that conversion's slot: the same picture, without converting it again.
 fn produce_frames(inner: &Inner) {
     let fps = inner.fps;
     let mut n = 0u64;
+    // `drawn` at the last conversion, and its slot.
+    let mut last: Option<(u64, usize)> = None;
     while !inner.stop.load(Ordering::Acquire) {
         let now = inner.clock.elapsed();
         let due = Duration::from_nanos(n * 1_000_000_000 / fps);
-        if !inner.started.load(Ordering::Acquire) || !inner.canvas.ready.load(Ordering::Acquire) || now < due {
-            thread::sleep(due.saturating_sub(now).clamp(Duration::from_millis(1), Duration::from_millis(5)));
+        if !inner.started.load(Ordering::Acquire) || !inner.canvas.ready.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        if now < due {
+            // Straight to the frame due, but at most 100 ms at a time, so a stop is seen soon.
+            thread::sleep((due - now).min(Duration::from_millis(100)));
             continue;
         }
         // Descheduled for more than a frame: skip ahead rather than drift from real time.
@@ -565,13 +571,24 @@ fn produce_frames(inner: &Inner) {
             inner.lagged.fetch_add(current - n, Ordering::Relaxed);
             n = current;
         }
-        let (slot, dropped) = inner.queue.lock().unwrap().free_slot();
-        inner.lagged.fetch_add(dropped, Ordering::Relaxed);
-        if let Err(e) = inner.canvas.snapshot(slot) {
-            let what = tr!("la GPU no pudo convertir la imagen", "the GPU could not convert the picture");
-            inner.output.lock().unwrap().record_error(format!("{what}: {e}"));
-            break;
-        }
+        let unchanged = last.filter(|&(drawn, _)| drawn == inner.canvas.drawn.load(Ordering::Acquire));
+        let slot = if let Some((_, slot)) = unchanged {
+            let dropped = inner.queue.lock().unwrap().make_room();
+            inner.lagged.fetch_add(dropped, Ordering::Relaxed);
+            slot
+        } else {
+            let (slot, dropped) = inner.queue.lock().unwrap().free_slot();
+            inner.lagged.fetch_add(dropped, Ordering::Relaxed);
+            match inner.canvas.snapshot(slot) {
+                Ok(drawn) => last = Some((drawn, slot)),
+                Err(e) => {
+                    let what = tr!("la GPU no pudo convertir la imagen", "the GPU could not convert the picture");
+                    inner.output.lock().unwrap().record_error(format!("{what}: {e}"));
+                    break;
+                }
+            }
+            slot
+        };
         inner.queue.lock().unwrap().frames.push_back((n, slot));
         inner.queued.notify_one();
         n += 1;
@@ -586,27 +603,31 @@ struct FrameQueue {
     frames: VecDeque<(u64, usize)>,
     /// Slots of the last `IN_FLIGHT` frames the encoder took: it may still be reading them.
     taken: VecDeque<usize>,
-    next: usize,
 }
 
 impl FrameQueue {
-    /// A slot no queued or in-flight frame uses, dropping the oldest queued frames if the encoder
-    /// is that far behind; also how many were dropped. At most `FRAME_TEXTURES - IN_FLIGHT - 1`
-    /// frames stay queued, so with the in-flight ones a slot is always free.
+    /// The first slot no queued or in-flight frame uses, dropping the oldest queued frames if the
+    /// encoder is that far behind; also how many were dropped. At most
+    /// `FRAME_TEXTURES - IN_FLIGHT - 1` frames stay queued, so with the in-flight ones a slot is
+    /// always free. The first, so that while the encoder keeps up the same few are used (and only
+    /// those are made).
     fn free_slot(&mut self) -> (usize, u64) {
+        let dropped = self.make_room();
+        let slot = (0..FRAME_TEXTURES)
+            .find(|slot| !self.taken.contains(slot) && !self.frames.iter().any(|&(_, s)| s == *slot))
+            .expect("with at most FRAME_TEXTURES - 1 slots in use, one is free");
+        (slot, dropped)
+    }
+
+    /// Drops the oldest queued frames while there are too many to queue one more; how many.
+    fn make_room(&mut self) -> u64 {
         let mut dropped = 0;
         while self.frames.len() >= FRAME_TEXTURES - IN_FLIGHT {
             self.frames.pop_front();
             dropped += 1;
             crate::profiler::count("drops/queue_full");
         }
-        loop {
-            let slot = self.next;
-            self.next = (slot + 1) % FRAME_TEXTURES;
-            if !self.taken.contains(&slot) && !self.frames.iter().any(|&(_, s)| s == slot) {
-                return (slot, dropped);
-            }
-        }
+        dropped
     }
 
     /// The oldest queued frame, for the encoder.
@@ -674,7 +695,7 @@ fn encode_video(inner: &Inner, h264: Com<H264>) {
                 }
             },
             VideoEvent::HaveOutput => match pull_timed(&h264) {
-                Ok(Some(packet)) => inner.output.lock().unwrap().video(packet, || h264.output_type().map(Com).map_err(|e| e.to_string())),
+                Ok(Some(packet)) => inner.output.lock().unwrap().video(packet, || h264.format()),
                 Ok(None) => {}
                 // Asking again would fail the same way, forever on the software encoder.
                 Err(e) => {
@@ -827,6 +848,54 @@ mod tests {
     }
 
     #[test]
+    fn an_encoder_that_keeps_up_uses_only_the_slots_in_flight_and_one_more() {
+        // Each frame is taken as soon as it is queued: only these slots' textures are ever made.
+        let mut queue = FrameQueue::default();
+        let mut used = std::collections::BTreeSet::new();
+        for n in 0..1000u64 {
+            let (slot, dropped) = queue.free_slot();
+            assert_eq!(dropped, 0);
+            used.insert(slot);
+            queue.frames.push_back((n, slot));
+            queue.take();
+        }
+        assert_eq!(used, (0..=IN_FLIGHT).collect());
+    }
+
+    #[test]
+    fn a_slot_queued_again_for_an_unchanged_canvas_is_not_overwritten() {
+        // As the frame producer does: the canvas changes every 7th frame, and in between the
+        // last conversion's slot is queued again. The encoder falls behind now and then.
+        let mut queue = FrameQueue::default();
+        let mut taken: Vec<usize> = Vec::new();
+        let mut last = None;
+        for n in 0..2000u64 {
+            let slot = match last {
+                Some(slot) if n % 7 != 0 => {
+                    queue.make_room();
+                    slot
+                }
+                _ => {
+                    let (slot, _) = queue.free_slot();
+                    // A new conversion: nothing may still use the slot it overwrites.
+                    assert!(!queue.frames.iter().any(|&(_, s)| s == slot), "frame {n}: slot {slot} is queued");
+                    let in_flight = &taken[taken.len().saturating_sub(IN_FLIGHT)..];
+                    assert!(!in_flight.contains(&slot), "frame {n}: slot {slot} is still being read");
+                    last = Some(slot);
+                    slot
+                }
+            };
+            queue.frames.push_back((n, slot));
+            assert!(queue.frames.len() < FRAME_TEXTURES - IN_FLIGHT + 1, "frame {n}: the queue keeps its limit");
+            for _ in 0..if n / 20 % 2 == 0 { 0 } else { 1 + n % 2 } {
+                if let Some((_, s)) = queue.take() {
+                    taken.push(s);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_resized_window_is_scaled_down_to_fit_and_centred() {
         let canvas = (1280, 720);
         assert_eq!(rect(fit((1280, 720), canvas)), (0, 0, 1280, 720), "same size");
@@ -840,9 +909,20 @@ mod tests {
     #[test]
     fn stretch_to_screen_fills_the_whole_canvas() {
         let canvas = (1920, 1080);
-        assert_eq!(rect(place((1350, 1080), canvas, Transform::Stretch)), (0, 0, 1920, 1080));
-        assert_eq!(rect(place((2560, 1440), canvas, Transform::Stretch)), (0, 0, 1920, 1080));
-        assert_eq!(rect(place((1350, 1080), canvas, Transform::Fit)), (285, 0, 1635, 1080), "fit centres the narrower source");
-        assert_eq!(rect(place((640, 360), canvas, Transform::Fit)), (640, 360, 1280, 720), "fit never enlarges");
+        let area = (1350, 1080);
+        assert_eq!(rect(place((1350, 1080), canvas, Transform::Stretch, area)), (0, 0, 1920, 1080));
+        // An odd-sized window: the frame is made even before it is compared with the
+        // setup size, so it is stretched like the even frame it is.
+        assert_eq!(rect(place((1351, 1081), canvas, Transform::Stretch, area)), (0, 0, 1920, 1080));
+        assert_eq!(rect(place((2560, 1440), canvas, Transform::Stretch, (2560, 1440))), (0, 0, 1920, 1080));
+        assert_eq!(rect(place((1350, 1080), canvas, Transform::Fit, area)), (285, 0, 1635, 1080), "fit centres the narrower source");
+        assert_eq!(rect(place((640, 360), canvas, Transform::Fit, (640, 360))), (640, 360, 1280, 720), "fit never enlarges");
+        // A portrait source on its 16:9 frame, capped at 3840x2160 by the macroblock budget.
+        assert_eq!(rect(place((1440, 2560), (3840, 2160), Transform::Stretch, (1440, 2560))), (0, 0, 3840, 2160));
+        // A window resized while recording no longer matches the setup size: it is fitted,
+        // not stretched to fill, so a widened window is not squashed and a shrunk one is
+        // not blown up.
+        assert_eq!(rect(place((1600, 1080), canvas, Transform::Stretch, area)), (160, 0, 1760, 1080), "widened window fitted, centred");
+        assert_eq!(rect(place((1000, 1080), canvas, Transform::Stretch, area)), (460, 0, 1460, 1080), "shrunk window fitted, centred");
     }
 }

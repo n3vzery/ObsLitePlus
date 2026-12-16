@@ -6,7 +6,12 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use windows::Win32::Foundation::HWND;
+use std::os::windows::io::AsRawHandle;
+use std::sync::Arc;
+
+use eframe::egui::epaint::text::Blob;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, PAGE_READONLY, UnmapViewOfFile};
 
 use crate::i18n::Language;
 
@@ -104,7 +109,7 @@ pub fn system_language() -> Language {
 }
 
 /// A system font with the characters of Chinese or Japanese, as the file and the face in it.
-pub fn cjk_font(language: Language) -> Option<(Vec<u8>, u32)> {
+pub fn cjk_font(language: Language) -> Option<(Blob, u32)> {
     // Each language's own UI font first: the same characters are drawn differently in each.
     let files: &[&str] = match language {
         Language::Japanese => &["YuGothR.ttc", "meiryo.ttc", "msgothic.ttc"],
@@ -113,7 +118,45 @@ pub fn cjk_font(language: Language) -> Option<(Vec<u8>, u32)> {
         _ => return None,
     };
     let fonts = PathBuf::from(std::env::var_os("WINDIR")?).join("Fonts");
-    files.iter().find_map(|file| std::fs::read(fonts.join(file)).ok()).map(|bytes| (bytes, 0))
+    files.iter().find_map(|file| Mapped::open(&fonts.join(file))).map(|font| (Arc::new(font) as Blob, 0))
+}
+
+/// A file mapped into memory, read only: its pages are read from the file as they are used and
+/// are not memory of the process's own. A Chinese or Japanese font is 13 to 21 MB, of which the
+/// interface draws a small part.
+struct Mapped {
+    view: MEMORY_MAPPED_VIEW_ADDRESS,
+    len: usize,
+}
+
+// Nothing writes to the view, and it lives until dropped.
+unsafe impl Send for Mapped {}
+unsafe impl Sync for Mapped {}
+
+impl Mapped {
+    fn open(path: &Path) -> Option<Self> {
+        let file = std::fs::File::open(path).ok()?;
+        let len = usize::try_from(file.metadata().ok()?.len()).ok().filter(|&len| len > 0)?;
+        unsafe {
+            let mapping = CreateFileMappingW(HANDLE(file.as_raw_handle()), None, PAGE_READONLY, 0, 0, None).ok()?;
+            // The view keeps the mapping, and the mapping the file, open.
+            let view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0);
+            let _ = CloseHandle(mapping);
+            (!view.Value.is_null()).then_some(Self { view, len })
+        }
+    }
+}
+
+impl AsRef<[u8]> for Mapped {
+    fn as_ref(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.view.Value as *const u8, self.len) }
+    }
+}
+
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        let _ = unsafe { UnmapViewOfFile(self.view) };
+    }
 }
 
 /// Release builds use the GUI subsystem; reattach to the parent console for selftest output.
@@ -156,6 +199,75 @@ impl Drop for TimerResolution {
             unsafe { timeEndPeriod(1) };
         }
     }
+}
+
+/// The event another start of ObsLitePlus sets to bring back this one's window; 0 when none.
+static SHOW_EVENT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+static EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The thread waiting on that event, joined before the event is closed.
+static SHOW_WAITER: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+/// Whether this is the only ObsLitePlus running with the settings at `settings`. Started again while
+/// one runs (hidden in the tray, say), it asks that one to show its window and returns `false`.
+/// A portable copy, with its own settings, runs on its own. When the event cannot be made, both
+/// run, as before.
+pub fn single_instance(settings: Option<&Path>) -> bool {
+    use std::sync::atomic::Ordering;
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::{CreateEventW, SetEvent};
+    let key = settings.map_or(String::new(), |p| p.to_string_lossy().to_lowercase());
+    // FNV-1a: the same name in every version, unlike the standard library's hasher.
+    let hash = key.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    let name = windows::core::HSTRING::from(format!("Local\\obs-lite-plus-{hash:016x}"));
+    let Ok(event) = (unsafe { CreateEventW(None, false, false, &name) }) else { return true };
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe {
+            let _ = SetEvent(event);
+            let _ = CloseHandle(event);
+        }
+        return false;
+    }
+    SHOW_EVENT.store(event.0 as isize, Ordering::Release);
+    true
+}
+
+/// Calls `show` each time another start of ObsLitePlus asks for the window. The thread waits on the
+/// event and costs nothing until then.
+pub fn on_show_request(show: impl Fn() + Send + 'static) {
+    use std::sync::atomic::Ordering;
+    use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+    let event = SHOW_EVENT.load(Ordering::Acquire);
+    if event == 0 {
+        return;
+    }
+    let waiter = std::thread::Builder::new().name("show-request".into()).stack_size(64 * 1024).spawn(move || {
+        let event = HANDLE(event as *mut _);
+        while unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0 && !EXITING.load(Ordering::Acquire) {
+            show();
+        }
+    });
+    *SHOW_WAITER.lock().unwrap_or_else(|e| e.into_inner()) = waiter.ok();
+}
+
+/// ObsLitePlus is closing (finishing a recording can take a while): a start from now on opens a new
+/// window instead of asking this one, which would never show it.
+pub fn stop_show_requests() {
+    use std::sync::atomic::Ordering;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Threading::SetEvent;
+    let event = SHOW_EVENT.swap(0, Ordering::AcqRel);
+    if event == 0 {
+        return;
+    }
+    let event = HANDLE(event as *mut _);
+    EXITING.store(true, Ordering::Release);
+    let _ = unsafe { SetEvent(event) };
+    // The handle is closed once nothing waits on it any more.
+    if let Some(waiter) = SHOW_WAITER.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = waiter.join();
+    }
+    let _ = unsafe { CloseHandle(event) };
 }
 
 /// Opens `dir` in Explorer.
@@ -239,7 +351,7 @@ fn http_client() -> windows::core::Result<windows::Web::Http::HttpClient> {
     init_com();
     let client = windows::Web::Http::HttpClient::new()?;
     // GitHub's API rejects requests without a User-Agent.
-    let agent = concat!("obs-lite-plus/", env!("CARGO_PKG_VERSION"));
+    let agent = concat!("obs-lite-plus-plus/", env!("CARGO_PKG_VERSION"));
     client.DefaultRequestHeaders()?.TryAppendWithoutValidation(&HSTRING::from("User-Agent"), &HSTRING::from(agent))?;
     Ok(client)
 }
@@ -546,7 +658,7 @@ fn show_toast(text: &str) -> windows::core::Result<()> {
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
     use windows::core::HSTRING;
 
-    const AUMID: &str = "io.github.sambukuper.ObsLitePlus";
+    const AUMID: &str = "io.github.n3vzery.ObsLitePlus";
     static REGISTERED: Once = Once::new();
     REGISTERED.call_once(|| register_aumid(AUMID, "ObsLitePlus"));
 
@@ -760,6 +872,40 @@ fn adapter_names() -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mapped_file_reads_as_its_bytes() {
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-mapped-{}.bin", std::process::id()));
+        let bytes: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let mapped = Mapped::open(&path).unwrap();
+        assert_eq!(mapped.as_ref(), bytes.as_slice());
+        drop(mapped);
+        // Unmapped: the file can go.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, []).unwrap();
+        assert!(Mapped::open(&path).is_none(), "an empty file cannot be mapped");
+        std::fs::remove_file(&path).unwrap();
+        assert!(Mapped::open(&path).is_none());
+    }
+
+    #[test]
+    fn a_second_start_shows_the_first_window_until_it_closes() {
+        let dir = std::env::temp_dir().join(format!("obs-lite-plus-plus-instance-{}", std::process::id()));
+        let (settings, portable) = (dir.join("settings.json"), dir.join("portable").join("settings.json"));
+        assert!(single_instance(Some(&settings)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        on_show_request(move || tx.send(()).unwrap());
+        // Started again with the same settings (any case of the path): the first is asked to show.
+        assert!(!single_instance(Some(&PathBuf::from(settings.to_string_lossy().to_ascii_uppercase()))));
+        rx.recv_timeout(std::time::Duration::from_secs(2)).expect("the first one was not asked to show");
+        // Closing: a start from then on runs, rather than asking a window about to go.
+        stop_show_requests();
+        assert!(single_instance(Some(&settings)), "a start while the first one closes did not run");
+        assert!(rx.try_recv().is_err(), "the closing one was asked to show");
+        // A portable copy has its own settings: it runs beside it.
+        assert!(single_instance(Some(&portable)));
+    }
 
     #[test]
     fn the_notice_dot_is_round_with_a_smoothed_edge() {

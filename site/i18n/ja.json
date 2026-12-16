@@ -146,13 +146,13 @@
   "s3_t": "完了",
   "s3_p": "MP4 は<strong>ビデオ</strong>フォルダーに、開始時刻の名前で保存されます。<strong>ファイル › 録画を表示</strong>で開けます。",
   "callout_1": "<strong>初回、Windows に「WindowsによってPCが保護されました」と表示されることがあります。</strong>ObsLitePlus は有料のコード署名証明書ではなく OpenPGP で署名されているため、SmartScreen がまだ認識していないのです。<strong>詳細情報</strong>をクリックし、<strong>実行</strong>をクリックしてください。",
-  "callout_2": "すべてのファイルに <a href='https://github.com/sambukuper/ObsLitePlus/releases/latest'>PGP 署名</a>と GitHub のビルド証明が付いているので、<a href='https://github.com/sambukuper/ObsLitePlus#verifying-a-release'>本物かどうか確認</a>できます。ソースコードは GitHub で公開しています。",
+  "callout_2": "すべてのファイルに <a href='https://github.com/n3vzery/ObsLitePlus/releases/latest'>PGP 署名</a>と GitHub のビルド証明が付いているので、<a href='https://github.com/n3vzery/ObsLitePlus#verifying-a-release'>本物かどうか確認</a>できます。ソースコードは GitHub で公開しています。",
   "req_win_1": "64 ビット版の Windows 10（バージョン 2004 以降）または Windows 11。",
   "req_win_2": "ドライバーが動作している GPU（NVIDIA、Intel、AMD）。ハードウェアエンコーダーがない場合は Windows のソフトウェアエンコーダーを使います（CPU 負荷が増えます）。",
   "faq_kicker": "よくある質問",
   "faq_title": "よくある質問。",
   "faq1_q": "低スペックPCに最適な画面録画ソフトは？",
-  "faq1_a": "エンコードをグラフィックカードに任せ、使わない機能を抱え込まないソフトです。ObsLitePlus はまさにそのために作られました。GPU のハードウェアエンコーダー（NVENC、Quick Sync、AMF）で録画し、ダウンロードは {{MSI_SIZE}}、プレビュー表示中のメモリは約 100 MB です。ドライバーが動作している GPU か内蔵グラフィックスが必要です。この 10 年ほどの Intel、AMD、NVIDIA のグラフィックスのほとんどに H.264 のハードウェアエンコーダーがあります。",
+  "faq1_a": "エンコードをグラフィックカードに任せ、使わない機能を抱え込まないソフトです。ObsLitePlus はまさにそのために作られました。GPU のハードウェアエンコーダー（NVENC、Quick Sync、AMF）で録画し、ダウンロードは {{MSI_SIZE}}、プレビュー表示中のメモリは約 80 MB です。ドライバーが動作している GPU か内蔵グラフィックスが必要です。この 10 年ほどの Intel、AMD、NVIDIA のグラフィックスのほとんどに H.264 のハードウェアエンコーダーがあります。",
   "faq2_q": "ObsLitePlus は OBS Studio の軽量な代替ソフトですか？",
   "faq2_a": "録画用途なら、はい。ObsLitePlus は OBS Studio と同じレイアウト（プレビュー、ソース、音声ミキサー、コントロール）と用語を使いますが、録画専用です。配信、シーン、プラグインはありません。そのかわりメモリも少なくて済みます。配信やシーン作りには OBS Studio が適しています。",
   "faq3_q": "ObsLitePlus は OBS プロジェクトが作っているのですか？",
@@ -179,6 +179,7 @@
   "ft_changelog": "変更履歴",
   "ft_issues": "問題を報告",
   "ft_security": "セキュリティ",
+  "ft_privacy": "プライバシー",
   "legal": "ObsLitePlus は独立したプロジェクトです。OBS プロジェクトおよび OBS Studio とは提携・承認・後援の関係にありません。「OBS」および「OBS Studio」は各所有者の商標です。",
   "page_weight": "MIT ライセンス · このページ：{{PAGE_KB}} KB、Cookie・トラッカー・Web フォントなし。"
 }

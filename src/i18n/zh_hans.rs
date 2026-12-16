@@ -1,7 +1,10 @@
 //! Chinese (Simplified).
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("General", "常规"),
+    ("Audio", "音频"),
     ("Could not save the settings: {}", "无法保存设置：{}"),
+    ("Could not read the settings: {}. The defaults are used until ObsLitePlus restarts.", "无法读取设置：{}。在重新启动 ObsLitePlus 之前使用默认设置。"),
     ("Check for updates…", "检查更新…"),
     ("Checking for updates…", "正在检查更新…"),
     ("ObsLitePlus is up to date.", "ObsLitePlus 已是最新版本。"),
@@ -43,6 +46,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Windows stopped capturing this window. Use Display Capture instead.",
         "Windows 已停止捕获此窗口。请改用显示器捕获。",
+    ),
+    (
+        "macOS stopped capturing this window. Use Display Capture instead.",
+        "macOS 已停止捕获此窗口。请改用显示器捕获。",
     ),
     ("Start / Stop Recording", "开始 / 停止录制"),
     ("Pause / Resume Recording", "暂停 / 继续录制"),
@@ -168,7 +175,9 @@ pub const TEXT: &[(&str, &str)] = &[
     ("the camera stopped sending pictures", "摄像头不再发送画面"),
     ("the audio input stopped sending sound", "音频输入不再发送声音"),
     ("Standard Quality, Small File Size", "标准质量，文件较小"),
+    ("Good Quality, Small-Medium File Size", "较好质量，文件偏小"),
     ("High Quality, Medium File Size", "高质量，文件中等"),
+    ("Very High Quality, Medium-Large File Size", "很高质量，文件偏大"),
     ("Indistinguishable Quality, Large File Size", "几乎无损的质量，文件较大"),
     ("Native", "原始"),
         ("camera not found", "未找到摄像头"),
@@ -193,4 +202,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Show notifications", "显示通知"),
     ("Enable Preview", "启用预览"),
     ("Preview disabled · right-click to enable it", "预览已禁用 · 右键单击以启用"),
+
+    // macOS
 ];

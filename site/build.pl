@@ -15,7 +15,7 @@ use File::Path qw(make_path);
 
 my $out = shift or die "usage: build.pl OUT_DIR\n";
 my $src = dirname(__FILE__);
-my $site = 'https://sambukuper.github.io/ObsLitePlus/';
+my $site = 'https://n3vzery.github.io/ObsLitePlus/';
 my %env = map { $_ => ($ENV{$_} // die "missing $_\n") } qw(VERSION DATE MSI_MB ZIP_MB MSI_SHA ZIP_SHA);
 
 # Code, folder, hreflang, Open Graph locale, short label for the menu.

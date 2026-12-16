@@ -5,7 +5,11 @@
 targets = ["x86_64-pc-windows-msvc"]
 
 [advisories]
-# Fail on any RustSec advisory (vulnerable, unmaintained, unsound or yanked).
+# Fail on any RustSec advisory (vulnerable, unmaintained, unsound or yanked) in any crate, not
+# only in obs-lite-plus itself as cargo-deny does by default for unmaintained and unsound ones.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
 
 [licenses]
 # Every license here is compatible with distributing obs-lite-plus under MIT.

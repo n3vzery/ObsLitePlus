@@ -1,14 +1,15 @@
 //! Capture sources, recording settings and picture helpers shared by every platform. The
 //! capture session itself is platform code (`platform::capture`).
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::camera::Place;
+use crate::camera::{CameraShared, Place};
 use crate::config::{Quality, Region, Resolution, Transform};
 use crate::i18n::tr;
 
 pub use crate::platform::capture::{Session, list_audio_apps, list_sources};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub use crate::platform::capture::window_open;
 
 /// Asks for one repaint, for a new picture to show. egui answers an immediate request with two
@@ -87,12 +88,30 @@ pub struct RecordConfig {
     pub audio: bool,
     pub region: Option<Region>,
     pub overlay: Option<Place>,
+    /// The camera whose picture goes there: its newest picture is handed to the encoder as soon
+    /// as it is made (see `camera::first_overlay`).
+    pub camera: Option<Arc<CameraShared>>,
 }
 
 pub struct PreviewFrame {
     pub size: [usize; 2],
     pub rgba: Vec<u8>,
     pub seq: u64,
+}
+
+/// Puts a new preview picture in `preview`, unless it is the one already there; says whether it
+/// did. Drawing our window makes the desktop present a new frame, even with the window hidden
+/// from capture, so a picture that only repeats the last one would draw the window again, and
+/// that would bring the next one: on a still screen this kept the window drawing at the
+/// preview's rate.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn set_preview(preview: &mut Option<PreviewFrame>, rgba: Vec<u8>, size: [usize; 2]) -> bool {
+    if preview.as_ref().is_some_and(|p| p.size == size && p.rgba == rgba) {
+        return false;
+    }
+    let seq = preview.as_ref().map_or(0, |p| p.seq + 1);
+    *preview = Some(PreviewFrame { size, rgba, seq });
+    true
 }
 
 pub struct SessionOptions {
@@ -113,26 +132,45 @@ pub(crate) fn downscale(bgra: &[u8], (w, h): (usize, usize), pitch: usize, size:
     // Source column x belongs to output column x * pw / w; `starts[c]..starts[c + 1]` are
     // the source columns of output column c (empty when the preview is wider than the source).
     let starts: Vec<usize> = (0..=pw).map(|c| (c * w).div_ceil(pw)).collect();
+    // The mean is the sum divided by the rows, then by the columns (each rounded down, the same
+    // as dividing by both at once), by multiplying: a division per colour took half the time.
+    let column_magic: Vec<u64> = starts.windows(2).map(|span| magic(span[1] - span[0])).collect();
+    let columns = starts.windows(2).map(|s| s[1] - s[0]).max().unwrap_or(0) as u64;
     let mut rows = vec![0u32; w * 4];
     let mut rgba = Vec::with_capacity(pw * ph * 4);
     for y in 0..ph {
         let (top, bottom) = (y * h / ph, ((y + 1) * h / ph).max(y * h / ph + 1));
+        // A preview is at least 64 pixels wide (or as wide as the source) and keeps its shape, so
+        // for a source up to 65536 wide an output pixel covers at most 2049 rows and 1024 columns,
+        // and `magic` is exact (see its comment).
+        let r = (bottom - top) as u64;
+        debug_assert!(255 * r * r * columns < 1 << MAGIC_SHIFT && 255 * columns * columns < 1 << MAGIC_SHIFT && columns <= 1024);
+        let row_magic = magic(bottom - top);
         rows.fill(0);
         for sy in top..bottom {
             for (sum, &v) in rows.iter_mut().zip(&bgra[sy * pitch..sy * pitch + w * 4]) {
                 *sum += v as u32;
             }
         }
-        for span in starts.windows(2) {
+        for (span, &column_magic) in starts.windows(2).zip(&column_magic) {
             let mut bgr = [0u32; 3];
             for px in rows[span[0] * 4..span[1] * 4].as_chunks::<4>().0 {
                 bgr = [bgr[0] + px[0], bgr[1] + px[1], bgr[2] + px[2]];
             }
-            let n = (((bottom - top) * (span[1] - span[0])) as u32).max(1);
-            rgba.extend_from_slice(&[(bgr[2] / n) as u8, (bgr[1] / n) as u8, (bgr[0] / n) as u8, 255]);
+            let mean = |sum: u32| ((((sum as u64 * row_magic) >> MAGIC_SHIFT) * column_magic) >> MAGIC_SHIFT) as u8;
+            rgba.extend_from_slice(&[mean(bgr[2]), mean(bgr[1]), mean(bgr[0]), 255]);
         }
     }
     rgba
+}
+
+const MAGIC_SHIFT: u32 = 42;
+
+/// `(x * magic(d)) >> MAGIC_SHIFT` is `x / d` (rounded down) for every `x` with `x * d` below
+/// 2^42: a sum of `r` rows of `c` pixels is at most 255·r·c, divided first by `r`, and
+/// 255·2049²·1024 is below that; the product stays below 2^64 while `c` is at most 1024.
+fn magic(d: usize) -> u64 {
+    (1u64 << MAGIC_SHIFT).div_ceil(d.max(1) as u64)
 }
 
 /// Converts BGRA rows (`pitch` bytes apart) into tightly packed opaque RGBA.
@@ -177,20 +215,43 @@ pub(crate) fn placement(frame: (u32, u32), input: (u32, u32), region: Option<(u3
     }
 }
 
-/// Writes an RGBA image as PNG.
+/// Writes an RGBA image as a new PNG, refusing a path another save already took.
 pub fn write_png(path: &std::path::Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
-    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    writer.write_image_data(rgba).map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())
+    let file = std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_picture_that_repeats_the_last_one_is_not_shown_again() {
+        let mut preview = None;
+        assert!(set_preview(&mut preview, vec![1; 16], [2, 2]));
+        assert_eq!(preview.as_ref().map(|p| p.seq), Some(0));
+        // The same picture again: nothing to draw.
+        assert!(!set_preview(&mut preview, vec![1; 16], [2, 2]));
+        assert_eq!(preview.as_ref().map(|p| p.seq), Some(0));
+        // A changed pixel, or the same pixels at another size, is a new picture.
+        let mut changed = vec![1; 16];
+        changed[5] = 2;
+        assert!(set_preview(&mut preview, changed, [2, 2]));
+        assert!(set_preview(&mut preview, vec![1; 16], [4, 1]));
+        let p = preview.unwrap();
+        assert_eq!((p.seq, p.size), (2, [4, 1]));
+    }
 
     #[test]
     fn a_preview_picture_is_due_half_a_capture_frame_early() {
@@ -318,6 +379,31 @@ mod tests {
         for size in [(37, 23), (36, 22), (20, 11), (13, 8), (5, 3), (1, 1)] {
             assert_eq!(downscale(&bgra, (w, h), pitch, size), reference_downscale(&bgra, (w, h), pitch, size), "{size:?}");
         }
+        // The largest blocks a Windows preview can have (511 rows by 256 columns, from the widest
+        // texture), a tall source, and a usual screen, at 64 pixels wide, all white (the largest
+        // sums) and varied.
+        for ((w, h), size) in [((16384, 511), (64, 1)), ((300, 16384), (64, 3495)), ((4096, 2160), (64, 33))] {
+            for pixels in [vec![255; w * h * 4], (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect()] {
+                assert_eq!(downscale(&pixels, (w, h), w * 4, size), reference_downscale(&pixels, (w, h), w * 4, size), "{w}x{h} to {size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn preview_downscale_divides_exactly_up_to_the_largest_blocks() {
+        // Up to 2049 rows by 1024 columns (a source 65536 pixels wide at 64), every sum the
+        // division by the rows and then by the columns can meet is divided exactly, without
+        // overflowing: `magic(d)` = (2^42 + e) / d gives x / d for every x with x·e below 2^42.
+        for d in 1..=2049u64 {
+            let m = magic(d as usize);
+            let e = m * d - (1 << MAGIC_SHIFT);
+            let largest = 255 * d * 1024;
+            assert!(largest * e < 1 << MAGIC_SHIFT, "rows {d}");
+            assert!(largest.checked_mul(m).is_some(), "rows {d}");
+            if d <= 1024 {
+                assert!(255 * d * e < 1 << MAGIC_SHIFT, "columns {d}");
+            }
+        }
     }
 
     #[test]
@@ -343,8 +429,54 @@ mod tests {
     }
 
     #[test]
+    fn a_screenshot_does_not_overwrite_an_existing_file() {
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-existing-shot-{}.png", std::process::id()));
+        let original = b"a file created after the screenshot was named";
+        std::fs::write(&path, original).unwrap();
+        let result = write_png(&path, 1, 1, &[255; 4]);
+        let contents = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(result.is_err(), "the save must report that the path is already taken");
+        assert_eq!(contents, original);
+    }
+
+    #[test]
+    fn a_failed_screenshot_does_not_leave_a_partial_file() {
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-failed-shot-{}.png", std::process::id()));
+        let result = write_png(&path, 2, 2, &[255; 4]);
+        assert!(result.is_err());
+        assert!(!path.exists(), "a failed save left a partial PNG");
+    }
+
+    #[test]
+    fn concurrent_screenshots_cannot_take_the_same_file() {
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-concurrent-shot-{}.png", std::process::id()));
+        let gate = std::sync::Barrier::new(2);
+        let colors = [[255, 0, 0, 255], [0, 0, 255, 255]];
+        let results = std::thread::scope(|scope| {
+            let jobs: Vec<_> = colors.iter().map(|color| {
+                let (path, gate) = (&path, &gate);
+                scope.spawn(move || {
+                    gate.wait();
+                    write_png(path, 1, 1, color)
+                })
+            }).collect();
+            jobs.into_iter().map(|job| job.join().unwrap()).collect::<Vec<_>>()
+        });
+        let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));
+        let mut reader = decoder.read_info().unwrap();
+        let mut out = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut out).unwrap();
+        drop(reader);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "only one save may own the file");
+        let winner = results.iter().position(Result::is_ok).unwrap();
+        assert_eq!(out, colors[winner], "the successful save keeps its own pixels");
+    }
+
+    #[test]
     fn png_round_trips() {
-        let path = std::env::temp_dir().join(format!("obs-lite-plus-test-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("obs-lite-plus-plus-plus-test-{}.png", std::process::id()));
         let rgba = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255];
         write_png(&path, 2, 2, &rgba).unwrap();
         let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()));

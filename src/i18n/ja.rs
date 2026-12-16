@@ -1,7 +1,10 @@
 //! Japanese.
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("General", "一般"),
+    ("Audio", "音声"),
     ("Could not save the settings: {}", "設定を保存できませんでした: {}"),
+    ("Could not read the settings: {}. The defaults are used until ObsLitePlus restarts.", "設定を読み込めませんでした: {}。ObsLitePlus を再起動するまで既定の設定を使います。"),
     ("Check for updates…", "更新を確認…"),
     ("Checking for updates…", "更新を確認中…"),
     ("ObsLitePlus is up to date.", "ObsLitePlus は最新です。"),
@@ -43,6 +46,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Windows stopped capturing this window. Use Display Capture instead.",
         "Windows がこのウィンドウのキャプチャを停止しました。代わりに画面キャプチャを使ってください。",
+    ),
+    (
+        "macOS stopped capturing this window. Use Display Capture instead.",
+        "macOS がこのウィンドウのキャプチャを停止しました。代わりに画面キャプチャを使ってください。",
     ),
     ("Start / Stop Recording", "録画開始 / 停止"),
     ("Pause / Resume Recording", "録画一時停止 / 再開"),
@@ -186,7 +193,9 @@ pub const TEXT: &[(&str, &str)] = &[
     ("the camera stopped sending pictures", "カメラから映像が届かなくなりました"),
     ("the audio input stopped sending sound", "音声入力から音が届かなくなりました"),
     ("Standard Quality, Small File Size", "標準品質、小さいファイルサイズ"),
+    ("Good Quality, Small-Medium File Size", "良好な品質、やや小さいファイルサイズ"),
     ("High Quality, Medium File Size", "高品質、中程度のファイルサイズ"),
+    ("Very High Quality, Medium-Large File Size", "非常に高い品質、やや大きいファイルサイズ"),
     ("Indistinguishable Quality, Large File Size", "劣化の分からない品質、大きいファイルサイズ"),
     ("Native", "ネイティブ"),
         ("camera not found", "カメラが見つかりません"),
@@ -211,4 +220,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Show notifications", "通知を表示"),
     ("Enable Preview", "プレビューを有効にする"),
     ("Preview disabled · right-click to enable it", "プレビューは無効です · 右クリックで有効にできます"),
+
+    // macOS
 ];

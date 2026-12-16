@@ -146,13 +146,13 @@
   "s3_t": "Done",
   "s3_p": "Your MP4 is in the <strong>Videos</strong> folder, named after the time it started. <strong>File › Show Recordings</strong> opens it.",
   "callout_1": "<strong>Windows may show “Windows protected your PC” the first time.</strong> ObsLitePlus is signed with OpenPGP instead of a paid Windows code-signing certificate, so SmartScreen does not recognise it yet. Click <strong>More info</strong>, then <strong>Run anyway</strong>.",
-  "callout_2": "Every file has a <a href='https://github.com/sambukuper/ObsLitePlus/releases/latest'>PGP signature</a> and a GitHub build attestation, so you can <a href='https://github.com/sambukuper/ObsLitePlus#verifying-a-release'>check it is genuine</a>. The source code is public on GitHub.",
+  "callout_2": "Every file has a <a href='https://github.com/n3vzery/ObsLitePlus/releases/latest'>PGP signature</a> and a GitHub build attestation, so you can <a href='https://github.com/n3vzery/ObsLitePlus#verifying-a-release'>check it is genuine</a>. The source code is public on GitHub.",
   "req_win_1": "Windows 10 (version 2004 or later) or Windows 11, 64-bit.",
   "req_win_2": "A GPU with a working driver: NVIDIA, Intel or AMD. Without a hardware encoder, Windows' software encoder takes over (more CPU).",
   "faq_kicker": "FAQ",
   "faq_title": "Questions, answered.",
   "faq1_q": "What is the best screen recorder for a low-end PC?",
-  "faq1_a": "One that hands the encoding to the graphics card and carries nothing you don't use. ObsLitePlus was made for exactly that: it records with the GPU's hardware encoder (NVENC, Quick Sync, AMF), is a {{MSI_SIZE}} download, and uses about 100 MB of memory with the preview running. It needs a GPU or integrated graphics with a working driver; most Intel, AMD and NVIDIA graphics from the last decade have a hardware H.264 encoder.",
+  "faq1_a": "One that hands the encoding to the graphics card and carries nothing you don't use. ObsLitePlus was made for exactly that: it records with the GPU's hardware encoder (NVENC, Quick Sync, AMF), is a {{MSI_SIZE}} download, and uses about 80 MB of memory with the preview running. It needs a GPU or integrated graphics with a working driver; most Intel, AMD and NVIDIA graphics from the last decade have a hardware H.264 encoder.",
   "faq2_q": "Is ObsLitePlus a lighter alternative to OBS Studio?",
   "faq2_a": "For recording, yes. ObsLitePlus has the same layout as OBS Studio (preview, Sources, Audio Mixer, Controls) and uses OBS's wording, but it only records: no streaming, scenes or plugins. In exchange, it uses less memory. If you stream or build scenes, OBS Studio is the right tool.",
   "faq3_q": "Is ObsLitePlus made by the OBS Project?",
@@ -179,6 +179,7 @@
   "ft_changelog": "Changelog",
   "ft_issues": "Report a problem",
   "ft_security": "Security",
+  "ft_privacy": "Privacy",
   "legal": "ObsLitePlus is an independent project. It is not affiliated with, endorsed by or sponsored by the OBS Project or OBS Studio. “OBS” and “OBS Studio” are trademarks of their respective owners.",
   "page_weight": "MIT license · This page: {{PAGE_KB}} KB, no cookies, trackers or web fonts."
 }
