@@ -1,7 +1,10 @@
 //! French.
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("General", "Général"),
+    ("Audio", "Audio"),
     ("Could not save the settings: {}", "Impossible d’enregistrer les paramètres : {}"),
+    ("Could not read the settings: {}. The defaults are used until ObsLitePlus restarts.", "Impossible de lire les paramètres : {}. Les valeurs par défaut sont utilisées jusqu’au redémarrage d’ObsLitePlus."),
     ("Check for updates…", "Rechercher des mises à jour…"),
     ("Checking for updates…", "Recherche de mises à jour…"),
     ("ObsLitePlus is up to date.", "ObsLitePlus est à jour."),
@@ -43,6 +46,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Windows stopped capturing this window. Use Display Capture instead.",
         "Windows a arrêté la capture de cette fenêtre. Utilisez plutôt Capture d'écran.",
+    ),
+    (
+        "macOS stopped capturing this window. Use Display Capture instead.",
+        "macOS a arrêté la capture de cette fenêtre. Utilisez plutôt Capture d'écran.",
     ),
     ("Start / Stop Recording", "Démarrer / Arrêter l'enregistrement"),
     ("Pause / Resume Recording", "Pause / Reprise de l'enregistrement"),
@@ -189,7 +196,9 @@ pub const TEXT: &[(&str, &str)] = &[
     ("the camera stopped sending pictures", "la caméra n'envoie plus d'images"),
     ("the audio input stopped sending sound", "l'entrée audio n'envoie plus de son"),
     ("Standard Quality, Small File Size", "Qualité standard, fichier petit"),
+    ("Good Quality, Small-Medium File Size", "Bonne qualité, fichier petit à moyen"),
     ("High Quality, Medium File Size", "Haute qualité, fichier moyen"),
+    ("Very High Quality, Medium-Large File Size", "Très haute qualité, fichier moyen à volumineux"),
     ("Indistinguishable Quality, Large File Size", "Qualité indiscernable, fichier volumineux"),
     ("Native", "Native"),
         ("camera not found", "caméra introuvable"),
@@ -214,4 +223,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Show notifications", "Afficher les notifications"),
     ("Enable Preview", "Activer l'aperçu"),
     ("Preview disabled · right-click to enable it", "Aperçu désactivé · clic droit pour l'activer"),
+
+    // macOS
 ];

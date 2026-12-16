@@ -17,7 +17,7 @@ use eframe::egui::{
     Stroke, TextureHandle, TextureOptions, Vec2, pos2, vec2,
 };
 
-use crate::audio::{self, Device, Input, InputKind, METER_FLOOR, Mixer};
+use crate::audio::{self, Device, Input, InputKind, METER_FLOOR, METER_FRAME, Mixer};
 use crate::camera::{self, Camera, CameraConfig, CameraDevice, CameraFrame, PixelRect, Place};
 use crate::capture::{self, RecordConfig, Session, SessionOptions, Source, SourceId};
 use crate::platform::encoder::{Encoder, PendingFile};
@@ -200,6 +200,17 @@ impl CameraDrag {
     }
 }
 
+/// The selected window was closed (see `App::follow_window`).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+struct WindowGone {
+    /// Until when a new window of the same name is looked for.
+    until: Instant,
+    /// When it is looked for next.
+    next: Instant,
+    /// The sources listed when it was first missed: a new window is one not among them.
+    known: Vec<SourceId>,
+}
+
 /// Process CPU usage as a share of all cores, like the OBS status bar.
 struct CpuMeter {
     last: Option<(Instant, u64)>,
@@ -223,6 +234,9 @@ pub struct App {
     camera: Option<Camera>,
     camera_texture: Option<TextureHandle>,
     camera_seq: Option<u64>,
+    /// When the camera's next picture is due on screen: with the screen's next picture, or at
+    /// the preview's rate on its own clock while the screen sends none.
+    camera_due: Instant,
     /// The settings as last saved, and when they were last compared with them.
     saved_settings: String,
     /// A setting changed since the last save: the once-a-second save skips its serialise
@@ -238,15 +252,22 @@ pub struct App {
     meter_peak_db: [[f32; 2]; 3],
     meter_peak_hold: [[f32; 2]; 3],
     meter_last: Instant,
+    /// Whether the meters can be seen: not while the window is hidden or covered.
+    meters_shown: bool,
     /// For audio inputs to wake the UI when they start to make sound.
     ctx: egui::Context,
     /// When the window was last drawn, to tell when it is not shown (see `preview_hidden`).
     last_drawn: Instant,
     texture: Option<TextureHandle>,
     texture_seq: Option<u64>,
-    /// The selected window was closed: until when a new one of the same name is looked for, and
-    /// when next.
-    window_gone: Option<(Instant, Instant)>,
+    /// The selected window was closed: a new one of the same name is looked for.
+    window_gone: Option<WindowGone>,
+    /// macOS lists sources in the background: the listing last read, and whether the saved
+    /// source is still to be picked once the first listing is there.
+    #[cfg(target_os = "macos")]
+    listing: u64,
+    #[cfg(target_os = "macos")]
+    pick_pending: bool,
     /// Choosing a region on the preview, and the drag in progress (start, end).
     picking_region: bool,
     /// Whether the last pass made no preview pictures (window hidden or preview disabled).
@@ -272,7 +293,7 @@ pub struct App {
     talk_bindings: Vec<usize>,
     /// The main window, for excluding it from capture.
     native_window: Option<isize>,
-    /// Where the window is, kept as it moves and saved when Obs Lite closes.
+    /// Where the window is, kept as it moves and saved when ObsLitePlus closes.
     window_place: Option<WindowPlace>,
     tray: Option<Tray>,
     tray_commands: Arc<Mutex<Vec<TrayCommand>>>,
@@ -322,6 +343,7 @@ impl App {
             camera: None,
             camera_texture: None,
             camera_seq: None,
+            camera_due: Instant::now(),
             saved_settings: serde_json::to_string(&config).unwrap_or_default(),
             settings_dirty: false,
             settings_checked: Instant::now(),
@@ -339,11 +361,16 @@ impl App {
             meter_peak_db: [[-60.0; 2]; 3],
             meter_peak_hold: [[0.0; 2]; 3],
             meter_last: Instant::now(),
+            meters_shown: true,
             ctx: cc.egui_ctx.clone(),
             last_drawn: Instant::now(),
             texture: None,
             texture_seq: None,
             window_gone: None,
+            #[cfg(target_os = "macos")]
+            listing: 0,
+            #[cfg(target_os = "macos")]
+            pick_pending: false,
             picking_region: false,
             preview_was_off: false,
             region_drag: None,
@@ -389,18 +416,32 @@ impl App {
             Ok(tray) => app.tray = Some(tray),
             Err(e) => app.set_status(tr!("Icono de la bandeja no disponible: {}", "Tray icon unavailable: {}", e), None, true),
         }
+        // ObsLitePlus started again: as if its tray icon were clicked.
+        #[cfg(windows)]
+        {
+            let (commands, ctx) = (app.tray_commands.clone(), cc.egui_ctx.clone());
+            crate::platform::sys::on_show_request(move || {
+                commands.lock().unwrap().push(TrayCommand::Show);
+                ctx.request_repaint();
+            });
+        }
         app.apply_capture_visibility();
         app.refresh_devices();
         // The application first: desktop audio leaves it out.
         app.restart_app_audio();
         app.restart_input(InputKind::System);
         app.restart_input(InputKind::Microphone);
+        #[cfg(target_os = "macos")]
+        capture::set_listing_repaint(cc.egui_ctx.clone());
         app.pick_saved_source();
         app.restart_preview(&cc.egui_ctx);
         app.restart_camera(&cc.egui_ctx);
         app.bind_hotkeys();
         if let Some(e) = hotkey_error {
             app.set_status(tr!("Atajos globales no disponibles: {}", "Global hotkeys unavailable: {}", e), None, true);
+        }
+        if let Some(e) = app.config.unreadable().map(str::to_owned) {
+            app.set_status(tr!("No se pudieron leer los ajustes: {}. Se usan los predeterminados hasta reiniciar ObsLitePlus.", "Could not read the settings: {}. The defaults are used until ObsLitePlus restarts.", e), None, true);
         }
         // Another ObsLitePlus may still be writing that recording.
         if crate::config::first_instance() {
@@ -413,6 +454,8 @@ impl App {
     /// fragmented MP4: make it a regular one. A finished recording is left as it is.
     fn recover_last_recording(&mut self) {
         let Some(path) = self.config.last_recording.take() else { return };
+        // Saved before the repair: a file that crashed it would otherwise crash every start.
+        let _ = self.config.save();
         self.settings_dirty = true;
         match crate::mp4::repair(&path) {
             Ok(true) => {
@@ -472,9 +515,20 @@ impl App {
     /// At start-up: selects the saved source, or else the first one.
     fn pick_saved_source(&mut self) {
         self.refresh_source_list();
-        let wanted = self.config.source_label.as_deref();
-        match self.sources.iter().find(|s| Some(s.label.as_str()) == wanted) {
-            Some(saved) => self.selected = Some(saved.id),
+        // Not listed yet: picked when the listing comes (see `read_listing`).
+        #[cfg(target_os = "macos")]
+        if capture::listing().0 == 0 {
+            self.pick_pending = true;
+            return;
+        }
+        let saved = self.config.source_label.as_deref().and_then(|label| saved_source(&self.sources, label));
+        match saved.map(|s| (s.id, s.label.clone())) {
+            Some((id, label)) => {
+                self.selected = Some(id);
+                // A window found by its application has another title now: follow_window looks
+                // for that one if the window closes and opens again.
+                self.config.source_label = Some(label);
+            }
             None => {
                 self.selected = self.sources.first().map(|s| s.id);
                 // A region belongs to the source it was drawn on.
@@ -603,7 +657,7 @@ impl App {
         if self.active_session().is_some() {
             return;
         }
-        #[cfg(windows)]
+        #[cfg(not(target_os = "linux"))]
         if let Some(SourceId::Window(w)) = self.selected
             && !capture::window_open(w)
             && !self.follow_window(ctx)
@@ -628,10 +682,19 @@ impl App {
     /// The selected window was closed. A game switching between full screen and a window closes
     /// its window and opens a new one with the same name, maybe a moment later: that one is
     /// selected instead. It is looked for every 250 ms for 2 s; then the source is lost.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     fn follow_window(&mut self, ctx: &egui::Context) -> bool {
         // Only a window that was not there before: not another one already open with that name.
-        let known: Vec<SourceId> = self.sources.iter().map(|s| s.id).collect();
+        // Those listed when the window was first missed: by the next try a listing taken in the
+        // background (macOS) may already hold the new window.
+        let now = Instant::now();
+        let sources = &self.sources;
+        let gone = self.window_gone.get_or_insert_with(|| WindowGone {
+            until: now + Duration::from_secs(2),
+            next: now,
+            known: sources.iter().map(|s| s.id).collect(),
+        });
+        let known = std::mem::take(&mut gone.known);
         self.refresh_source_list();
         let label = self.config.source_label.as_deref();
         let new = self.sources.iter().find(|s| matches!(s.id, SourceId::Window(_)) && !known.contains(&s.id) && Some(s.label.as_str()) == label);
@@ -639,10 +702,10 @@ impl App {
             self.selected = Some(new.id);
             return true;
         }
-        let now = Instant::now();
-        let (until, next) = self.window_gone.get_or_insert((now + Duration::from_secs(2), now));
-        if now < *until {
-            *next = now + Duration::from_millis(250);
+        let gone = self.window_gone.as_mut().expect("set above");
+        gone.known = known;
+        if now < gone.until {
+            gone.next = now + Duration::from_millis(250);
             ctx.request_repaint_after(Duration::from_millis(250));
         } else {
             self.window_gone = None;
@@ -800,8 +863,10 @@ impl App {
             self.set_status(tr!("Añade una fuente con el botón + del panel Fuentes.", "Add a source with the + button in the Sources dock."), None, true);
             return false;
         };
-        // One capture session at a time: the recording session also feeds the preview.
+        // One capture session at a time: the recording session also feeds the preview. Its
+        // pictures are counted from 0 again, so the one on screen is not taken for its first.
         self.preview = None;
+        self.texture_seq = None;
         // A menu left open (the session started from a hotkey) would still change the sources.
         egui::Popup::close_all(ctx);
 
@@ -842,6 +907,7 @@ impl App {
                 audio: !inputs.is_empty(),
                 region: self.config.region,
                 overlay: self.overlay(),
+                camera: self.overlay().and(self.camera.as_ref()).map(|c| c.shared.clone()),
             }),
         };
         let session = match Session::start(opts, Some(ctx.clone())) {
@@ -869,7 +935,7 @@ impl App {
                 let Some(rect) = shared.encoder.lock().unwrap().as_ref().and_then(|e| e.overlay_rect(size)) else { return };
                 let pixels = camera::resize(&frame.bgra, size, (rect.2, rect.3));
                 if let Some(enc) = shared.encoder.lock().unwrap().as_ref() {
-                    enc.push_overlay(rect, &pixels);
+                    enc.push_overlay(rect, pixels);
                 }
             }));
         }
@@ -1020,6 +1086,24 @@ impl App {
             rgba = capture::crop_rgba(&rgba, width, region);
             (width, height) = (region.width, region.height);
         }
+        // Stretch to screen records the source stretched to the canvas, so the screenshot
+        // shows that too, with the webcam placed as in the recording. The recording is
+        // even-sized, so an odd-sized source loses its last row or column by cropping:
+        // crop the snapshot to the recorded size first, or the resize would resample
+        // the whole picture and blur it. A source under 2 pixels on a side has nothing left
+        // after that crop, so it is saved as it is.
+        if width >= 2 && height >= 2 && self.stretch_applies(Some(session), Some((width, height))) {
+            let even = (width & !1, height & !1);
+            if (width, height) != even {
+                rgba = capture::crop_rgba(&rgba, width, Region { x: 0, y: 0, width: even.0, height: even.1 });
+                (width, height) = even;
+            }
+            let frame = self.config.transform.canvas_size(self.config.canvas_resolution, (width, height));
+            if frame != (width, height) {
+                rgba = camera::resize(&rgba, (width, height), frame);
+                (width, height) = frame;
+            }
+        }
         if let (Some(place), Some(camera)) = (self.overlay(), self.camera.as_ref())
             && let Some(frame) = camera.shared.latest.lock().unwrap().clone()
         {
@@ -1058,6 +1142,33 @@ impl App {
             ctx.request_repaint();
         });
         self.update_check = Some(UpdateCheck { result: rx, manual });
+    }
+
+    /// Takes a listing of sources and applications that finished since the last frame. The
+    /// first one picks the saved source and starts what needed the lists; a failed one (the
+    /// Screen Recording permission) is said in the status bar.
+    #[cfg(target_os = "macos")]
+    fn read_listing(&mut self, ctx: &egui::Context) {
+        let (generation, error) = capture::listing();
+        if generation == self.listing {
+            return;
+        }
+        let first = self.listing == 0;
+        self.listing = generation;
+        self.sources = capture::listed_sources();
+        self.audio_apps = capture::listed_audio_apps();
+        if std::mem::take(&mut self.pick_pending) {
+            self.pick_saved_source();
+            self.restart_preview(ctx);
+        }
+        if first && self.config.app_audio.is_some() {
+            self.restart_app_audio();
+        }
+        if let Some(e) = error
+            && (first || self.status.as_ref().is_none_or(|s| s.text != e))
+        {
+            self.set_status(e, None, true);
+        }
     }
 
     /// Background bookkeeping; runs even while the window is minimized.
@@ -1233,26 +1344,32 @@ impl App {
             let (_, error) = self.preview.take().expect("checked").stop();
             match error {
                 Some(e) => self.source_lost(tr!("No se pudo capturar la fuente: {}", "Could not capture the source: {}", e)),
-                #[cfg(windows)]
+                #[cfg(not(target_os = "linux"))]
                 None if matches!(self.selected, Some(SourceId::Window(w)) if capture::window_open(w)) => self.source_lost(
-                    tr!("Windows dejó de capturar esta ventana. Usa Captura de pantalla.", "Windows stopped capturing this window. Use Display Capture instead.").into(),
+                    if cfg!(target_os = "macos") {
+                        tr!("macOS dejó de capturar esta ventana. Usa Captura de pantalla.", "macOS stopped capturing this window. Use Display Capture instead.")
+                    } else {
+                        tr!("Windows dejó de capturar esta ventana. Usa Captura de pantalla.", "Windows stopped capturing this window. Use Display Capture instead.")
+                    }
+                    .into(),
                 ),
                 // Its window was closed: a new one of the same name is looked for.
-                #[cfg(windows)]
+                #[cfg(not(target_os = "linux"))]
                 None if matches!(self.selected, Some(SourceId::Window(_))) => self.restart_preview(ctx),
                 None => self.source_lost(
                     tr!("La fuente ya no está disponible. Añade otra con el botón +.", "The source is no longer available. Add another one with the + button.").into(),
                 ),
             }
         }
-        if self.window_gone.is_some_and(|(_, next)| Instant::now() >= next) && self.preview.is_none() {
+        if self.window_gone.as_ref().is_some_and(|w| Instant::now() >= w.next) && self.preview.is_none() {
             self.restart_preview(ctx);
         }
         self.camera_ended();
         self.cpu.update();
     }
 
-    fn update_camera_texture(&mut self, ctx: &egui::Context) {
+    /// `with_screen`: a new picture of the screen goes on screen in this pass.
+    fn update_camera_texture(&mut self, ctx: &egui::Context, with_screen: bool) {
         let _p = crate::profiler::scope("ui/update_camera_texture");
         let Some(camera) = &self.camera else { return };
         // Not drawn while the preview is disabled; it catches up when enabled again.
@@ -1263,36 +1380,48 @@ impl App {
         if self.camera_seq == Some(seq) {
             return;
         }
-        self.camera_seq = Some(seq);
         let Some(frame) = camera.shared.latest.lock().unwrap().clone() else {
             // The camera stopped: its last picture goes.
+            self.camera_seq = Some(seq);
             self.camera_texture = None;
             return;
         };
-        let rgba: Vec<u8> = frame.bgra.as_chunks::<4>().0.iter().flat_map(|&[b, g, r, a]| [r, g, b, a]).collect();
-        let image = egui::ColorImage::from_rgba_unmultiplied([frame.width as usize, frame.height as usize], &rgba);
+        // At the preview's rate, like the screen's picture, not the camera's 30 a second, however
+        // often the window is drawn for other reasons (sound in the meters, the mouse).
+        let now = Instant::now();
+        let due = self.camera_texture.is_some().then_some(self.camera_due);
+        let Some(due) = camera_picture_now(due, now, with_screen, preview_interval(self.config.preview_fps)) else { return };
+        self.camera_due = due;
+        // Told now, not at the next pass: `logic` ran before this, with the due time just passed.
+        camera.shared.want_picture_at(Some(self.camera_due));
+        self.camera_seq = Some(seq);
+        let image = camera_image(&frame);
         match &mut self.camera_texture {
             Some(t) => t.set(image, TextureOptions::LINEAR),
             None => self.camera_texture = Some(ctx.load_texture("camera", image, TextureOptions::LINEAR)),
         }
     }
 
-    fn update_texture(&mut self, ctx: &egui::Context) {
+    /// Whether a new picture of the screen went on screen.
+    fn update_texture(&mut self, ctx: &egui::Context) -> bool {
         let _p = crate::profiler::scope("ui/update_texture");
-        let Some(session) = self.active_session().or(self.preview.as_ref()) else { return };
+        let Some(session) = self.active_session().or(self.preview.as_ref()) else { return false };
         let (seq, image) = {
             let guard = session.shared.preview.lock().unwrap();
-            let Some(frame) = guard.as_ref() else { return };
+            let Some(frame) = guard.as_ref() else { return false };
             if self.texture_seq == Some(frame.seq) && self.texture.is_some() {
-                return;
+                return false;
             }
-            (frame.seq, egui::ColorImage::from_rgba_unmultiplied(frame.size, &frame.rgba))
+            // Preview pictures are opaque, so as premultiplied they are the same pixels, without
+            // egui's per-pixel look at the alpha.
+            (frame.seq, egui::ColorImage::from_rgba_premultiplied(frame.size, &frame.rgba))
         };
         self.texture_seq = Some(seq);
         match &mut self.texture {
             Some(t) => t.set(image, TextureOptions::LINEAR),
             None => self.texture = Some(ctx.load_texture("preview", image, TextureOptions::LINEAR)),
         }
+        true
     }
 
     fn open_settings(&mut self) {
@@ -1507,9 +1636,38 @@ impl App {
         });
     }
 
+    /// Whether Transform > Stretch to screen applies to a frame of `size` from `session`:
+    /// Stretch is chosen, no region is set or being picked, and, while recording, the
+    /// frame is the size the recording was set up for. The preview and the screenshot
+    /// use the same check, as the recording does.
+    fn stretch_applies(&self, session: Option<&Session>, size: Option<(u32, u32)>) -> bool {
+        self.config.transform == Transform::Stretch
+            && self.config.region.is_none()
+            && !self.picking_region
+            && session.and_then(Session::recorded_area).is_none_or(|area| {
+                size.is_some_and(|s| (s.0 & !1, s.1 & !1) == area)
+            })
+    }
+
     fn preview_area(&mut self, ui: &mut egui::Ui) {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        let source = self.active_session().or(self.preview.as_ref()).and_then(Session::source_size);
+        let (source, stretch) = {
+            let session = self.active_session().or(self.preview.as_ref());
+            let source = session.and_then(Session::source_size);
+            // Stretch to screen shows the source filling the canvas, as the recording
+            // will; a region is pixel-exact and keeps the source shape, and one being
+            // picked is drawn on the source as it is, so the picked region is in source
+            // pixels. While recording, the stretch applies only while the frame is the
+            // size the recording was set up for, as the recording does: a window resized
+            // during the recording is shown as without Stretch.
+            let stretch = self.stretch_applies(session, source);
+            (source, stretch)
+        };
+        let drawn = if stretch {
+            source.map(|s| self.config.transform.canvas_size(self.config.canvas_resolution, s))
+        } else {
+            source
+        };
         let mut screenshot = false;
         response.context_menu(|ui| {
             if ui.button(tr!("Hacer captura de pantalla", "Take Screenshot")).clicked() {
@@ -1525,18 +1683,15 @@ impl App {
             self.take_screenshot(ui.ctx());
         }
         let painter = ui.painter_at(rect);
-        // Stretch to screen shows the source filling the canvas, as the recording will; a
-        // region is pixel-exact and keeps the source shape.
-        let drawn = if self.config.transform == Transform::Stretch && self.config.region.is_none() {
-            source.map(|s| self.config.transform.canvas_size(self.config.canvas_resolution, s))
-        } else {
-            source
-        };
         let picture = self.texture.as_ref().map(|t| t.resolution());
-        let (canvas, pixels) = preview_canvas(rect, ui.ctx().pixels_per_point(), drawn, picture);
-        // Ask for a preview as sharp as it is drawn on screen (but never larger than the source).
+        let (canvas, _) = preview_canvas(rect, ui.ctx().pixels_per_point(), drawn, picture);
+        // The capture thread makes the preview from the raw frame, so ask for the width the
+        // source is drawn at, not the stretched width: for a narrow source the stretched
+        // width asks it to read back and downscale up to three times more pixels than are
+        // drawn. (Without Stretch the two widths are the same.)
+        let (_, source_pixels) = preview_canvas(rect, ui.ctx().pixels_per_point(), source, picture);
         if let Some(session) = self.active_session().or(self.preview.as_ref()) {
-            session.shared.preview_width.store(pixels, Ordering::Relaxed);
+            session.shared.preview_width.store(source_pixels.min(MAX_TEXTURE_SIDE), Ordering::Relaxed);
         }
         painter.rect_filled(canvas, 0.0, Color32::BLACK);
         if !self.config.preview && !self.picking_region && self.selected.is_some() {
@@ -1556,16 +1711,20 @@ impl App {
         }
         let Some(source) = source.filter(|_| self.texture.is_some()) else { return };
         let area = self.config.region.and_then(|r| r.fit(source));
+        // The frame the recording is on: the region, or the whole source on the canvas.
+        let frame = drawn.unwrap_or(source);
         let camera = self.overlay().zip(self.camera_texture.as_ref().map(|t| (t.id(), t.resolution())));
         if let Some((place, (texture, size))) = camera
             && !self.picking_region
         {
-            // The overlay sits in the recorded area: the region, or the whole source.
-            let area = area.unwrap_or(Region { x: 0, y: 0, width: source.0, height: source.1 });
+            // The overlay sits in the recorded area, at the recording's size: the region, or
+            // the whole frame. Placed on the source, the stretch would squash it and move it,
+            // while the recording places it on the frame.
+            let area = area.unwrap_or(Region { x: 0, y: 0, width: frame.0, height: frame.1 });
             let at = camera::overlay_rect((area.width, area.height), (size[0] as u32, size[1] as u32), place);
-            let rect = region_rect(Region { x: area.x + at.0, y: area.y + at.1, width: at.2, height: at.3 }, canvas, source);
+            let rect = region_rect(Region { x: area.x + at.0, y: area.y + at.1, width: at.2, height: at.3 }, canvas, frame);
             painter.image(texture, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            self.move_camera(ui, &painter, rect, at, (area.width, area.height), source.0 as f32 / canvas.width());
+            self.move_camera(ui, &painter, rect, at, (area.width, area.height), frame.0 as f32 / canvas.width());
         }
         if self.picking_region {
             self.pick_region(ui, &response, &painter, canvas, source);
@@ -1682,7 +1841,7 @@ impl App {
                                 }
                             }
                         });
-                        #[cfg(windows)]
+                        #[cfg(not(target_os = "linux"))]
                         ui.menu_button(tr!("Captura de ventana", "Window Capture"), |ui| {
                             egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                                 for s in self.sources.iter().filter(|s| matches!(s.id, SourceId::Window(_))) {
@@ -1692,7 +1851,7 @@ impl App {
                                 }
                             });
                         });
-                        #[cfg(windows)]
+                        #[cfg(not(target_os = "linux"))]
                         ui.menu_button(tr!("Captura de audio de aplicación", "Application Audio Capture"), |ui| {
                             egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                                 for app in &self.audio_apps {
@@ -1861,7 +2020,8 @@ impl App {
             };
             any = true;
             let gain = channel_gain(*volume, *muted || waiting);
-            let (pl, pr) = input.shared.stereo_peaks();
+            // Unseen, they stay at silence (and so do not keep the window drawing).
+            let (pl, pr) = if self.meters_shown { input.shared.stereo_peaks() } else { (0.0, 0.0) };
             let stereo_peaks = [pl * gain, pr * gain];
             // OBS-style smooth exponential ballistics (magnitude integration) + peak hold per channel.
             const ATTACK_TAU: f32 = 0.045;
@@ -1999,18 +2159,8 @@ impl App {
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
+        // Reserve the indicators first: a long message must not push them out of the window.
         ui.horizontal(|ui| {
-            if let Some(status) = &self.status {
-                let color = if status.error { RED } else { TEXT_MUTED };
-                let label = ui.add(
-                    egui::Label::new(RichText::new(&status.text).small().color(color)).truncate().sense(Sense::click()),
-                );
-                if let Some(file) = &status.file
-                    && label.on_hover_text(tr!("Mostrar en la carpeta", "Show in folder")).clicked()
-                {
-                    crate::platform::sys::show_in_folder(file);
-                }
-            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
                 self.recording_indicator(ui);
@@ -2022,8 +2172,31 @@ impl App {
                         self.update_dialog = true;
                     }
                 }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if let Some(status) = &self.status {
+                        let color = if status.error { RED } else { TEXT_MUTED };
+                        let label = ui.add(
+                            egui::Label::new(RichText::new(&status.text).small().color(color)).truncate().sense(Sense::click()),
+                        );
+                        if let Some(file) = &status.file
+                            && label.on_hover_text(tr!("Mostrar en la carpeta", "Show in folder")).clicked()
+                        {
+                            crate::platform::sys::show_in_folder(file);
+                        }
+                    }
+                });
             });
         });
+    }
+
+    /// The recording's length while the timer is counting it: recording, started and not paused.
+    fn timer(&self) -> Option<Duration> {
+        let (Some(session), RecState::Active { recording: Some(_), .. }) = (self.active_session(), &self.rec) else { return None };
+        if !session.shared.encoder_ready.load(Ordering::Acquire) {
+            return None;
+        }
+        let outputs = session.shared.outputs.lock().unwrap();
+        (!outputs.file_paused()).then(|| outputs.recorded())
     }
 
     fn recording_indicator(&self, ui: &mut egui::Ui) {
@@ -2092,9 +2265,9 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(130.0, body), Layout::top_down(Align::Min), |ui| {
                         for (page, name) in [
-                            (SettingsPage::General, "General"),
+                            (SettingsPage::General, tr!("General", "General")),
                             (SettingsPage::Output, tr!("Salida", "Output")),
-                            (SettingsPage::Audio, "Audio"),
+                            (SettingsPage::Audio, tr!("Audio", "Audio")),
                             (SettingsPage::Video, tr!("Vídeo", "Video")),
                             (SettingsPage::Hotkeys, tr!("Atajos", "Hotkeys")),
                         ] {
@@ -2261,7 +2434,7 @@ fn settings_page(ui: &mut egui::Ui, dialog: &mut SettingsDialog, system: &[Devic
     let grid = |id: &str| egui::Grid::new(id).num_columns(2).spacing([16.0, 10.0]);
     match page {
         SettingsPage::General => {
-            group_title(ui, "General");
+            group_title(ui, tr!("General", "General"));
             grid("general").show(ui, |ui| {
                 ui.label(tr!("Idioma", "Language"));
                 let options: Vec<_> = std::iter::once(None).chain(Language::ALL.map(Some)).collect();
@@ -2411,7 +2584,16 @@ fn settings_page(ui: &mut egui::Ui, dialog: &mut SettingsDialog, system: &[Devic
     }
 }
 
+/// The widest texture the window asks for. egui makes its font atlas as wide as the graphics card
+/// allows (16384 on many): narrower, it wastes less of the rows it adds as it grows (about 1.5 MB
+/// less memory). A preview wider than this is not asked for.
+const MAX_TEXTURE_SIDE: usize = 4096;
+
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        raw_input.max_texture_side = Some(raw_input.max_texture_side.map_or(MAX_TEXTURE_SIDE, |side| side.min(MAX_TEXTURE_SIDE)));
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let _p = crate::profiler::scope("ui/logic");
         self.poll(ctx);
@@ -2419,15 +2601,28 @@ impl eframe::App for App {
         let hidden = preview_hidden(ctx.input(|i| i.viewport().visible()), self.last_drawn.elapsed());
         // A disabled preview makes no pictures either, except while a region is being picked on it.
         let no_preview = hidden || (!self.config.preview && !self.picking_region);
+        // Hidden whole by another window, the window is drawn but nothing of the preview shows:
+        // the capture looks at each picture due, the camera and the refresh here at each pass (a
+        // new screen picture, or within a second).
+        #[cfg(windows)]
+        let covered = self.native_window.is_some_and(crate::platform::capture::covered);
+        #[cfg(not(windows))]
+        let covered = false;
         if let Some(session) = self.active_session().or(self.preview.as_ref()) {
             session.shared.preview_hidden.store(no_preview, Ordering::Release);
             #[cfg(windows)]
-            if !no_preview && (self.texture.is_some() || self.active_session().is_some()) {
-                session.refresh_preview_if_needed();
+            {
+                session.shared.window.store(self.native_window.unwrap_or(0), Ordering::Relaxed);
+                if !no_preview && !covered && (self.texture.is_some() || self.active_session().is_some()) {
+                    session.refresh_preview_if_needed();
+                }
             }
         }
         if let Some(camera) = &self.camera {
-            camera.shared.hidden.store(no_preview, Ordering::Relaxed);
+            camera.shared.hidden.store(no_preview || covered, Ordering::Relaxed);
+            camera.shared.set_preview_interval(preview_interval(self.config.preview_fps));
+            // The camera wakes the window when its next picture is due, once per pass.
+            camera.shared.want_picture_at((self.camera_texture.is_some()).then_some(self.camera_due));
         }
         // Shown again without a picture, as when the source was changed with the preview off: a
         // still source sends no new frame, so its capture starts again, which sends one.
@@ -2435,23 +2630,29 @@ impl eframe::App for App {
             self.restart_preview(ctx);
         }
         self.preview_was_off = no_preview;
-        // The meters fall only while drawn: hidden, they would keep the window waking 15 times a
-        // second. They start again from silence when it shows.
-        if hidden {
+        // The meters fall only while drawn: hidden or covered, they would keep the window waking 15
+        // times a second for nothing. They start again from silence when it shows (a covered
+        // window is looked at again within a second).
+        let meters_shown = !hidden && !covered;
+        for input in [&self.system, &self.mic, &self.app_audio].into_iter().flatten() {
+            input.shared.set_shown(meters_shown);
+        }
+        self.meters_shown = meters_shown;
+        if !meters_shown {
             self.meters = [0.0; 3];
             self.meter_db = [[-60.0; 2]; 3];
             self.meter_peak_db = [[-60.0; 2]; 3];
             self.meter_peak_hold = [[0.0; 2]; 3];
         }
-        ctx.request_repaint_after(repaint_interval(self.active_session().is_some(), &self.meters));
+        ctx.request_repaint_after(repaint_interval(self.timer(), &self.meters));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let _p = crate::profiler::scope("ui/frame");
         self.last_drawn = Instant::now();
         let ctx = ui.ctx().clone();
-        self.update_texture(&ctx);
-        self.update_camera_texture(&ctx);
+        let with_screen = self.update_texture(&ctx);
+        self.update_camera_texture(&ctx, with_screen);
         // No lines between the parts of the window: the docks stand out by being lighter.
         let bar = egui::Frame::new().fill(GREY8).inner_margin(Margin::symmetric(8, 3));
         egui::Panel::top("menu").frame(bar).show_separator_line(false).show(ui, |ui| self.menu_bar(ui, frame));
@@ -2471,9 +2672,13 @@ impl eframe::App for App {
         self.settings_dialog(&ctx, frame);
         self.update_dialog(&ctx);
         self.profiler.show(&ctx);
+        // The meters were just updated: a sound that woke the window keeps it drawing.
+        ctx.request_repaint_after(repaint_interval(self.timer(), &self.meters));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(windows)]
+        crate::platform::sys::stop_show_requests();
         if self.window_place.is_some() {
             self.config.window = self.window_place;
         }
@@ -2506,7 +2711,9 @@ fn finish_on_exit(rec: RecState) -> Option<PathBuf> {
             let (encoder, _) = session.stop();
             encoder?.finish()?.finish().ok()
         }
-        RecState::Saving(rx) => rx.recv_timeout(Duration::from_secs(10)).ok()?.ok(),
+        // The saving thread owns the MP4 until it sends its result. Exiting on a separate
+        // UI deadline could cut it short while the encoder or writer is still finishing.
+        RecState::Saving(rx) => rx.recv().ok()?.ok(),
         RecState::Idle => None,
     }
 }
@@ -2534,18 +2741,56 @@ fn preview_hidden(visible: Option<bool>, since_drawn: Duration) -> bool {
     visible == Some(false) || since_drawn > Duration::from_secs(3)
 }
 
-/// How soon to draw again. Meters move at 15 fps while there is sound; the recording timer
-/// counts whole seconds, so a quarter of a second keeps it on time; a silent, idle window only
-/// needs the CPU figure, once a second (an input that starts to make sound wakes it at once, and
-/// the preview and camera wake it for new pictures).
-fn repaint_interval(active: bool, meters: &[f32]) -> Duration {
+/// How soon to draw again. Meters move at 15 fps while there is sound. The recording timer, at
+/// `timer` and counting, shows whole seconds: the window wakes just after the next one begins (if
+/// the recording is a little behind then, it wakes again just after, so no second is skipped).
+/// Otherwise only the CPU figure changes, once a second (an input that starts to make sound wakes
+/// it at once, hotkeys and the tray wake it, and the preview and camera wake it for new pictures).
+fn repaint_interval(timer: Option<Duration>, meters: &[f32]) -> Duration {
     if meters.iter().any(|m| *m > METER_FLOOR) {
-        Duration::from_millis(66)
-    } else if active {
-        Duration::from_millis(250)
+        METER_FRAME
+    } else if let Some(timer) = timer {
+        Duration::from_secs(1) - Duration::from_nanos(timer.subsec_nanos().into()) + TIMER_LATE
     } else {
         Duration::from_secs(1)
     }
+}
+
+/// How long after the timer's next second the window wakes, so that the recording has reached it.
+const TIMER_LATE: Duration = Duration::from_millis(20);
+
+/// A camera picture as egui draws it, made in one go.
+fn camera_image(frame: &CameraFrame) -> egui::ColorImage {
+    let pixels = frame.bgra.as_chunks::<4>().0.iter().map(|&[b, g, r, a]| Color32::from_rgba_unmultiplied(r, g, b, a)).collect();
+    egui::ColorImage::new([frame.width as usize, frame.height as usize], pixels)
+}
+
+/// How early a camera picture may go on screen: the window is woken for it at about the time due.
+const CAMERA_EARLY: Duration = Duration::from_millis(4);
+
+/// When the camera's next picture is due if one goes on screen `now`, or `None` if it waits
+/// until `due` (`None`: none is on screen yet). A camera picture goes with each new picture of the
+/// screen, which come at most at the preview's rate: the two share one pass of the window instead
+/// of one each. Its own clock then waits half an interval more than one, so that it only comes due
+/// while the screen sends no pictures (a still screen sends none).
+fn camera_picture_now(due: Option<Instant>, now: Instant, with_screen: bool, interval: Duration) -> Option<Instant> {
+    let Some(due) = due else { return Some(now + interval) };
+    if with_screen {
+        return Some(now + interval + interval / 2);
+    }
+    (now + CAMERA_EARLY >= due).then(|| next_camera_due(due, now, interval))
+}
+
+/// When the camera's picture after one shown `now` is due, one `interval` after the one that was
+/// `due`, so that a late one does not lower the rate; after more than an interval late it starts
+/// again from `now` instead of catching up.
+fn next_camera_due(due: Instant, now: Instant, interval: Duration) -> Instant {
+    if now < due + interval { due + interval } else { now + interval }
+}
+
+/// The time between two preview pictures.
+fn preview_interval(fps: u32) -> Duration {
+    Duration::from_secs(1) / fps.max(1)
 }
 
 /// A file in `dir` named after the current time (after `prefix`): never one that exists or was
@@ -2648,6 +2893,26 @@ fn volume_slider(ui: &mut egui::Ui, volume: &mut f32, muted: bool, width: f32) -
 /// Slider position (0..MAX_VOLUME) to linear gain; squared for a more natural loudness curve.
 fn channel_gain(volume: f32, muted: bool) -> f32 {
     if muted { 0.0 } else { volume * volume }
+}
+
+/// The saved source: the one with the saved name, or else the only window of the same
+/// application, as a window's title changes (Discord's shows the channel). With several, which
+/// one was meant is not known. Store apps (ApplicationFrameHost.exe) and folders (explorer.exe)
+/// share their executable with unrelated windows, so they need the same name.
+fn saved_source<'a>(sources: &'a [Source], label: &str) -> Option<&'a Source> {
+    sources.iter().find(|s| s.label == label).or_else(|| {
+        let app = window_app(label).filter(|app| !["ApplicationFrameHost.exe", "explorer.exe"].iter().any(|h| app.eq_ignore_ascii_case(h)))?;
+        let mut same = sources
+            .iter()
+            .filter(|s| matches!(s.id, SourceId::Window(_)) && window_app(&s.label).is_some_and(|a| a.eq_ignore_ascii_case(app)));
+        let only = same.next()?;
+        same.next().is_none().then_some(only)
+    })
+}
+
+/// The executable at the end of a window's name ("title — app.exe"); the title may contain " — ".
+fn window_app(label: &str) -> Option<&str> {
+    label.rsplit_once(" — ").map(|(_, app)| app).filter(|app| !app.is_empty())
 }
 
 /// `id` if it is one of `devices`.
@@ -2973,14 +3238,14 @@ fn device_combo(ui: &mut egui::Ui, id: &str, enabled: &mut bool, device: &mut Op
 fn apply_language(
     ctx: &egui::Context,
     choice: Option<Language>,
-    cjk_font: impl FnOnce(Language) -> Option<(Vec<u8>, u32)>,
+    cjk_font: impl FnOnce(Language) -> Option<(egui::epaint::text::Blob, u32)>,
 ) -> Option<String> {
     let language = choice.unwrap_or_else(Language::system);
     let mut fonts = egui::FontDefinitions::default();
     let font = if language.needs_cjk_font() { cjk_font(language) } else { None };
     let found = font.is_some() || !language.needs_cjk_font();
     if let Some((bytes, index)) = font {
-        fonts.font_data.insert("cjk".into(), Arc::new(egui::FontData::from_blob(Arc::new(bytes), index)));
+        fonts.font_data.insert("cjk".into(), Arc::new(egui::FontData::from_blob(bytes, index)));
         for family in fonts.families.values_mut() {
             family.push("cjk".into());
         }
@@ -3078,7 +3343,7 @@ fn hotkey_field(ui: &mut egui::Ui, row: usize, slot: &mut Option<String>, captur
                     wait = KeyWait { row, ..Default::default() };
                     return None;
                 }
-                wait.frame(&i.events, alone)
+                wait.frame(&i.events, alone, i.key_down(egui::Key::SuperLeft) || i.key_down(egui::Key::SuperRight))
             });
             if pressed.is_some() {
                 ui.data_mut(|d| d.remove::<KeyWait>(waited_on));
@@ -3130,10 +3395,18 @@ impl KeyWait {
     /// What a frame's events end the wait with, if they do. A key alone is not taken when a key
     /// whose press went unseen is let go after it in the same frame: let go after the modifier,
     /// but before Windows could be asked whether it is down.
-    fn frame(&mut self, events: &[egui::Event], alone: bool) -> Option<Option<String>> {
+    fn frame(&mut self, events: &[egui::Event], alone: bool, super_down: bool) -> Option<Option<String>> {
+        // egui's modifier flags omit Super on Windows/Linux. It may have been held before
+        // the wait, or pressed and released in this pass: never save a key without it. Keep
+        // reading the releases while refusing a combination, so the next one still works. On a
+        // Mac, Super is Cmd, which the flags do have.
+        let super_used = !cfg!(target_os = "macos") && (super_down || events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::SuperLeft | egui::Key::SuperRight, .. })));
         let place = |key: &egui::Key, physical_key: &Option<egui::Key>| physical_key.unwrap_or(*key);
         for (i, event) in events.iter().enumerate() {
             let Some(end) = self.event(event, alone) else { continue };
+            if super_used && end.is_some() {
+                continue;
+            }
             let later = &events[i + 1..];
             let pressed_later: Vec<egui::Key> = later
                 .iter()
@@ -3344,6 +3617,7 @@ mod tests {
             camera: None,
             camera_texture: None,
             camera_seq: None,
+            camera_due: Instant::now(),
             saved_settings: String::new(),
             settings_dirty: false,
             settings_checked: Instant::now(),
@@ -3354,11 +3628,16 @@ mod tests {
             meter_peak_db: [[-60.0; 2]; 3],
             meter_peak_hold: [[0.0; 2]; 3],
             meter_last: Instant::now(),
+            meters_shown: true,
             ctx: egui::Context::default(),
             last_drawn: Instant::now(),
             texture: None,
             texture_seq: None,
             window_gone: None,
+            #[cfg(target_os = "macos")]
+            listing: 0,
+            #[cfg(target_os = "macos")]
+            pick_pending: false,
             picking_region: false,
             preview_was_off: false,
             region_drag: None,
@@ -3445,6 +3724,31 @@ mod tests {
         assert_eq!(finish_on_exit(RecState::Saving(rx)), Some(PathBuf::from("rec.mp4")));
         assert!(saved.load(Ordering::SeqCst), "exited before the recording was finalized");
         saver.join().unwrap();
+    }
+
+    #[test]
+    fn exit_waits_for_a_slow_recording_save() {
+        let (tx, rx) = mpsc::channel();
+        let saver = thread::spawn(move || {
+            // The MP4 writer on Linux allows up to a minute to finish; the UI used to give up
+            // after ten seconds and let the process exit while it was still writing.
+            thread::sleep(Duration::from_secs(11));
+            tx.send(Ok(PathBuf::from("slow.mp4")))
+        });
+        let finished = finish_on_exit(RecState::Saving(rx));
+        let delivered = saver.join().unwrap();
+        assert_eq!(finished, Some(PathBuf::from("slow.mp4")), "exited before the recording was finalized");
+        assert!(delivered.is_ok(), "exit dropped the saving thread's receiver");
+    }
+
+    #[test]
+    fn exit_handles_a_failed_or_disconnected_recording_save() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Err("could not finalize the MP4".into())).unwrap();
+        assert_eq!(finish_on_exit(RecState::Saving(rx)), None);
+        let (tx, rx) = mpsc::channel();
+        drop(tx);
+        assert_eq!(finish_on_exit(RecState::Saving(rx)), None);
     }
 
     #[test]
@@ -3686,6 +3990,84 @@ mod tests {
     }
 
     #[test]
+    fn the_camera_picture_is_put_on_screen_at_the_preview_rate() {
+        let ctx = egui::Context::default();
+        let mut app = test_app();
+        assert_eq!(app.config.preview_fps, 5);
+        let camera = Camera::start_with(
+            |shared, _| {
+                while !shared.stopped() {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Ok(())
+            },
+            true,
+            None,
+        );
+        let shared = camera.shared.clone();
+        app.camera = Some(camera);
+        let picture = || CameraFrame { width: 2, height: 2, bgra: [10, 20, 30, 255].repeat(4) };
+        shared.deliver(picture(), None);
+        app.update_camera_texture(&ctx, false);
+        assert_eq!(app.camera_seq, Some(1), "the first picture is not shown at once");
+        assert!(app.camera_texture.is_some(), "no camera picture");
+        let image = camera_image(&picture());
+        assert_eq!((image.resolution(), image.pixels()[3]), ([2, 2], Color32::from_rgb(30, 20, 10)), "BGRA read as another order");
+        // The window drawn again before the next is due (the mouse, the meters): it waits.
+        let due = app.camera_due;
+        assert!(due > Instant::now() + Duration::from_millis(150), "the next picture is not due a preview interval later");
+        app.camera_due = Instant::now() + Duration::from_secs(60);
+        shared.deliver(picture(), None);
+        app.update_camera_texture(&ctx, false);
+        assert_eq!(app.camera_seq, Some(1), "camera pictures put on screen faster than the preview's");
+        // Once due it goes.
+        app.camera_due = Instant::now();
+        app.update_camera_texture(&ctx, false);
+        assert_eq!(app.camera_seq, Some(2), "the newer picture never shows");
+        // A camera that stopped loses its picture at once.
+        shared.deliver(picture(), None);
+        *shared.latest.lock().unwrap() = None;
+        app.update_camera_texture(&ctx, false);
+        assert!(app.camera_texture.is_none(), "the stopped camera's last picture stays on screen");
+    }
+
+    #[test]
+    fn the_camera_picture_goes_with_the_screen_picture() {
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        let interval = ms(200);
+        // The first goes at once.
+        assert_eq!(camera_picture_now(None, t, false, interval), Some(t + interval));
+        // With a new screen picture, though not due: its own clock then waits 1.5 intervals.
+        assert_eq!(camera_picture_now(Some(t + ms(200)), t + ms(20), true, interval), Some(t + ms(320)));
+        // Without one, on its own clock.
+        assert_eq!(camera_picture_now(Some(t + ms(200)), t + ms(120), false, interval), None);
+        assert_eq!(camera_picture_now(Some(t + ms(200)), t + ms(197), false, interval), Some(t + ms(400)));
+        // Its own clock came due just before a screen picture: from then on it goes with the
+        // screen's every time, and its own clock never comes due between them.
+        let mut due = camera_picture_now(Some(t), t, false, interval).unwrap();
+        let mut now = t + ms(10);
+        for _ in 0..10 {
+            due = camera_picture_now(Some(due), now, true, interval).expect("left for a pass of its own");
+            assert!(due > now + interval, "its own clock comes due before the next screen picture");
+            now += interval;
+        }
+    }
+
+    #[test]
+    fn the_camera_picture_keeps_the_preview_rate_on_its_own_clock() {
+        let t = Instant::now();
+        let ms = Duration::from_millis;
+        // Shown on time, or a little late: the next is one interval after the one due.
+        assert_eq!(next_camera_due(t, t, ms(200)), t + ms(200));
+        assert_eq!(next_camera_due(t, t + ms(60), ms(200)), t + ms(200));
+        // Shown a little early (woken just before): still one interval after the one due.
+        assert_eq!(next_camera_due(t + ms(3), t, ms(200)), t + ms(203));
+        // After a long while without pictures, from now, without catching up.
+        assert_eq!(next_camera_due(t, t + ms(900), ms(200)), t + ms(1100));
+    }
+
+    #[test]
     fn a_camera_that_stopped_is_left_out_and_the_user_told() {
         let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
@@ -3756,6 +4138,34 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_window_is_found_again_when_its_title_changed() {
+        let window = |id, label: &str| Source { id: SourceId::Window(id), label: label.into() };
+        let sources = vec![
+            Source { id: SourceId::Monitor(1), label: "Display 1 (1920×1080)".into() },
+            window(2, "#general | Server - Discord — Discord.exe"),
+            window(3, "Page — Mozilla Firefox — firefox.exe"),
+            window(4, "Mail — Mozilla Firefox — firefox.exe"),
+            window(5, "Settings — ApplicationFrameHost.exe"),
+            window(6, "Downloads — explorer.exe"),
+            window(7, "Untitled — "),
+        ];
+        let found = |label| saved_source(&sources, label).map(|s| s.id);
+        // The same name first, also with other windows of the application.
+        assert_eq!(found("Mail — Mozilla Firefox — firefox.exe"), Some(SourceId::Window(4)));
+        assert_eq!(found("Display 1 (1920×1080)"), Some(SourceId::Monitor(1)));
+        // Its title changed: the only window of the application.
+        assert_eq!(found("#old | Server - Discord — discord.exe"), Some(SourceId::Window(2)));
+        // Not which of several, nor a Store app or a folder (other applications): none.
+        assert_eq!(found("Other — Mozilla Firefox — firefox.exe"), None);
+        assert_eq!(found("Calculator — ApplicationFrameHost.exe"), None);
+        assert_eq!(found("Pictures — explorer.exe"), None);
+        // Not open, an application whose name could not be read, a display that is gone: none.
+        assert_eq!(found("Chat — Slack.exe"), None);
+        assert_eq!(found("Other — "), None);
+        assert_eq!(found("Display 2 (1920×1080)"), None);
+    }
+
+    #[test]
     fn saved_message_survives_a_source_that_is_gone() {
         let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
@@ -3771,11 +4181,11 @@ mod tests {
         assert_eq!(status.file.as_deref(), Some(std::path::Path::new("rec.mp4")));
         // A new window of the same name is looked for a moment (a game switching to full screen
         // opens one), then the closed window is no longer the source.
-        #[cfg(windows)]
+        #[cfg(not(target_os = "linux"))]
         {
             assert!(app.window_gone.is_some(), "a new window is not looked for");
             let now = Instant::now();
-            app.window_gone = Some((now, now));
+            app.window_gone = Some(WindowGone { until: now, next: now, known: Vec::new() });
             app.restart_preview(&ctx);
         }
         assert!(app.selected.is_none(), "the closed window is still shown as the source");
@@ -3935,6 +4345,36 @@ mod tests {
     }
 
     #[test]
+    fn settings_page_names_and_the_general_heading_are_translated() {
+        let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set(Language::Russian);
+        let mut app = test_app();
+        app.settings = Some(SettingsDialog { draft: Config::default(), page: SettingsPage::General, capturing: None });
+        let ctx = egui::Context::default();
+        let frame = eframe::Frame::_new_kittest();
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0))), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| app.settings_dialog(ui.ctx(), &frame));
+            output.textures_delta.clear(); // no renderer
+            shapes = output.shapes;
+        }
+        let mut texts = Vec::new();
+        let mut pending: Vec<egui::Shape> = shapes.into_iter().map(|s| s.shape).collect();
+        while let Some(shape) = pending.pop() {
+            match shape {
+                egui::Shape::Vec(inner) => pending.extend(inner),
+                egui::Shape::Text(t) => texts.push(t.galley.text().to_owned()),
+                _ => {}
+            }
+        }
+        i18n::set(Language::Spanish);
+        assert_eq!(texts.iter().filter(|s| *s == "Общие").count(), 2, "the page button and heading: {texts:?}");
+        assert!(texts.iter().any(|s| s == "Аудио"), "the Audio page button: {texts:?}");
+        assert!(!texts.iter().any(|s| s == "General" || s == "Audio"));
+    }
+
+    #[test]
     fn the_settings_dialog_keeps_its_width_on_every_page_in_every_language() {
         let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
         let pages = [SettingsPage::General, SettingsPage::Output, SettingsPage::Audio, SettingsPage::Video, SettingsPage::Hotkeys];
@@ -3971,6 +4411,56 @@ mod tests {
                 }
             }
             assert!(widths.iter().all(|&w| w == widths[0]), "{language:?}: {widths:?}");
+        }
+        i18n::set(Language::Spanish);
+    }
+
+    #[test]
+    fn a_long_status_keeps_the_timer_and_cpu_inside_the_window() {
+        let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+        for language in Language::ALL {
+            i18n::set(language);
+            for width in [900.0, 1180.0] {
+                for update in [false, true] {
+                    let mut app = test_app();
+                    app.status = Some(failed("A long save error or recording path ".repeat(30)));
+                    app.cpu.percent = 12.3;
+                    if update {
+                        app.update = Some(Release { version: "10.10.10".into(), installer: None });
+                    }
+                    let ctx = egui::Context::default();
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 620.0))),
+                        ..Default::default()
+                    };
+                    let mut output = ctx.run_ui(input, |ui| {
+                        egui::Panel::bottom("status")
+                            .frame(egui::Frame::new().inner_margin(Margin::symmetric(10, 4)))
+                            .show(ui, |ui| app.status_bar(ui));
+                    });
+                    output.textures_delta.clear(); // No renderer in this test.
+                    let mut pending: Vec<_> = output.shapes.into_iter().map(|s| s.shape).collect();
+                    let mut timer = None;
+                    let mut cpu = None;
+                    while let Some(shape) = pending.pop() {
+                        match shape {
+                            egui::Shape::Vec(inner) => pending.extend(inner),
+                            egui::Shape::Text(t) => {
+                                let rect = t.galley.rect.translate(t.pos.to_vec2());
+                                assert!(rect.left() >= 10.0 && rect.right() <= width - 10.0 && rect.top() >= 580.0 && rect.bottom() <= 616.0,
+                                    "{language:?}, width {width}, update {update}: {} at {rect:?}", t.galley.text());
+                                match t.galley.text() {
+                                    "00:00:00" => timer = Some(rect),
+                                    "CPU: 12.3%" => cpu = Some(rect),
+                                    _ => {}
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert!(!timer.expect("timer drawn").intersects(cpu.expect("CPU drawn")));
+                }
+            }
         }
         i18n::set(Language::Spanish);
     }
@@ -4084,7 +4574,12 @@ mod tests {
 
         let mut app = test_app();
         app.config.last_recording = Some(path.clone());
+        app.config.save().unwrap();
         app.recover_last_recording();
+        // Cleared on disk at once, not at exit: a file that crashed the repair would crash every start.
+        let on_disk = Config::load().last_recording;
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("obs-lite-plus-test-{}", std::process::id())));
+        assert!(on_disk.is_none(), "still on disk: {on_disk:?}");
         let status = app.status.as_ref().expect("a status");
         assert!(status.text.starts_with("Se recuperó la grabación interrumpida"), "status: {}", status.text);
         assert_eq!(status.file.as_deref(), Some(path.as_path()));
@@ -4100,6 +4595,7 @@ mod tests {
             assert!(app.config.last_recording.is_none());
         }
         std::fs::remove_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("obs-lite-plus-test-{}", std::process::id())));
     }
 
     /// One pass of the settings dialog with `events` as input.
@@ -4207,6 +4703,45 @@ mod tests {
                 assert_eq!(dialog.capturing, Some(row), "still waiting for a combination");
             }
         }
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn a_hotkey_with_super_is_not_saved_without_that_modifier() {
+        let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+        for super_key in [egui::Key::SuperLeft, egui::Key::SuperRight] {
+            for held_before in [false, true] {
+                for key in [egui::Key::F9, egui::Key::R] {
+                    let ctx = egui::Context::default();
+                    let mut app = test_app();
+                    app.settings = Some(SettingsDialog { draft: Config::default(), page: SettingsPage::Hotkeys, capturing: None });
+                    let event = |key, pressed, modifiers| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+                    if held_before {
+                        settings_pass(&ctx, &mut app, vec![event(super_key, true, egui::Modifiers::NONE)]);
+                    }
+                    app.settings.as_mut().unwrap().capturing = Some(0);
+                    settings_pass(&ctx, &mut app, Vec::new());
+                    if !held_before {
+                        settings_pass(&ctx, &mut app, vec![event(super_key, true, egui::Modifiers::NONE)]);
+                    }
+                    // egui's modifier flags on Windows/Linux do not include Super.
+                    settings_pass(&ctx, &mut app, vec![event(key, true, egui::Modifiers::CTRL)]);
+                    let dialog = app.settings.as_ref().unwrap();
+                    assert_eq!(dialog.draft.hotkeys.record.as_deref(), Some("Ctrl+Alt+R"), "{super_key:?}, held before: {held_before}, {key:?}");
+                    assert_eq!(dialog.capturing, Some(0));
+                    settings_pass(&ctx, &mut app, vec![event(key, false, egui::Modifiers::CTRL), event(super_key, false, egui::Modifiers::CTRL)]);
+                    settings_pass(&ctx, &mut app, vec![event(key, true, egui::Modifiers::CTRL)]);
+                    let expected = format!("Ctrl+{}", key.name());
+                    assert_eq!(app.settings.as_ref().unwrap().draft.hotkeys.record.as_deref(), Some(expected.as_str()));
+                    assert!(app.settings.as_ref().unwrap().capturing.is_none());
+                }
+            }
+        }
+        // Super and the actual key can be pressed and let go within one window pass.
+        let mut wait = KeyWait::default();
+        let event = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        assert_eq!(wait.frame(&[event(egui::Key::SuperLeft, true), event(egui::Key::F9, true), event(egui::Key::F9, false), event(egui::Key::SuperLeft, false)], false, false), None);
+        assert_eq!(wait.frame(&[event(egui::Key::F9, true)], false, false), Some(Some("F9".into())));
     }
 
     #[test]
@@ -4458,11 +4993,43 @@ mod tests {
     #[test]
     fn a_silent_idle_window_repaints_rarely() {
         let fast = Duration::from_millis(66);
-        assert_eq!(repaint_interval(false, &[0.0, 0.0, 0.0]), Duration::from_secs(1));
-        assert_eq!(repaint_interval(false, &[0.0, 0.2, 0.0]), fast, "a meter is moving");
-        assert_eq!(repaint_interval(false, &[0.002, 0.0, 0.0]), fast, "a meter is still falling");
-        assert_eq!(repaint_interval(true, &[0.0; 3]), Duration::from_millis(250), "the recording timer counts whole seconds");
-        assert_eq!(repaint_interval(true, &[0.2, 0.0, 0.0]), fast, "a meter moves while recording");
+        let ms = Duration::from_millis;
+        assert_eq!(repaint_interval(None, &[0.0, 0.0, 0.0]), Duration::from_secs(1));
+        assert_eq!(repaint_interval(None, &[0.0, 0.2, 0.0]), fast, "a meter is moving");
+        assert_eq!(repaint_interval(None, &[0.002, 0.0, 0.0]), fast, "a meter is still falling");
+        // The recording timer: just after its next whole second.
+        assert_eq!(repaint_interval(Some(ms(5_250)), &[0.0; 3]), ms(770));
+        assert_eq!(repaint_interval(Some(ms(5_000)), &[0.0; 3]), ms(1_020));
+        assert_eq!(repaint_interval(Some(ms(4_995)), &[0.0; 3]), ms(25), "the recording a little behind");
+        assert_eq!(repaint_interval(Some(ms(5_250)), &[0.2, 0.0, 0.0]), fast, "a meter moves while recording");
+    }
+
+    #[test]
+    fn the_window_asks_for_textures_at_most_4096_wide() {
+        use eframe::App as _;
+        let ctx = egui::Context::default();
+        let mut app = test_app();
+        for (card, asked) in [(Some(16384), 4096), (Some(2048), 2048), (None, 4096)] {
+            let mut input = egui::RawInput { max_texture_side: card, ..Default::default() };
+            app.raw_input_hook(&ctx, &mut input);
+            assert_eq!(input.max_texture_side, Some(asked), "{card:?}");
+        }
+    }
+
+    #[test]
+    fn meters_out_of_sight_stay_at_silence() {
+        let ctx = egui::Context::default();
+        let mut app = test_app();
+        app.mic = Some(Input::idle(InputKind::Microphone));
+        app.mic.as_ref().unwrap().shared.deliver(vec![0.5; 960]);
+        let pass = |app: &mut App| {
+            ctx.run_ui(egui::RawInput::default(), |ui| app.mixer_channels(ui)).textures_delta.clear();
+            app.meters[1]
+        };
+        app.meters_shown = false;
+        assert_eq!(pass(&mut app), 0.0, "hidden or covered: no sound shown, so no 15 fps drawing");
+        app.meters_shown = true;
+        assert!(pass(&mut app) > METER_FLOOR, "in sight: the sound shows");
     }
 
     #[test]

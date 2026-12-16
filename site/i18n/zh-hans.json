@@ -146,13 +146,13 @@
   "s3_t": "完成",
   "s3_p": "MP4 保存在<strong>视频</strong>文件夹中，以开始时间命名。<strong>文件 › 显示录像</strong>即可打开。",
   "callout_1": "<strong>首次运行时，Windows 可能显示“Windows 已保护你的电脑”。</strong>ObsLitePlus 使用 OpenPGP 签名，而不是付费的代码签名证书，所以 SmartScreen 暂时还不认识它。请点击<strong>更多信息</strong>，然后点击<strong>仍要运行</strong>。",
-  "callout_2": "每个文件都有 <a href='https://github.com/sambukuper/ObsLitePlus/releases/latest'>PGP 签名</a>和 GitHub 构建证明，你可以<a href='https://github.com/sambukuper/ObsLitePlus#verifying-a-release'>核实它是正版</a>。源代码在 GitHub 上公开。",
+  "callout_2": "每个文件都有 <a href='https://github.com/n3vzery/ObsLitePlus/releases/latest'>PGP 签名</a>和 GitHub 构建证明，你可以<a href='https://github.com/n3vzery/ObsLitePlus#verifying-a-release'>核实它是正版</a>。源代码在 GitHub 上公开。",
   "req_win_1": "64 位 Windows 10（2004 或更高版本）或 Windows 11。",
   "req_win_2": "驱动正常的显卡：NVIDIA、Intel 或 AMD。没有硬件编码器时，使用 Windows 的软件编码器（CPU 占用更高）。",
   "faq_kicker": "常见问题",
   "faq_title": "常见问题解答。",
   "faq1_q": "低配电脑用什么录屏软件最好？",
-  "faq1_a": "把编码交给显卡、不带任何用不到的东西的那种。ObsLitePlus 正是为此而做：它用显卡的硬件编码器（NVENC、Quick Sync、AMF）录制，下载仅 {{MSI_SIZE}}，开启预览时只占约 100 MB 内存。需要驱动正常的独立显卡或集成显卡；近十年的 Intel、AMD 和 NVIDIA 显卡大多带有 H.264 硬件编码器。",
+  "faq1_a": "把编码交给显卡、不带任何用不到的东西的那种。ObsLitePlus 正是为此而做：它用显卡的硬件编码器（NVENC、Quick Sync、AMF）录制，下载仅 {{MSI_SIZE}}，开启预览时只占约 80 MB 内存。需要驱动正常的独立显卡或集成显卡；近十年的 Intel、AMD 和 NVIDIA 显卡大多带有 H.264 硬件编码器。",
   "faq2_q": "ObsLitePlus 是比 OBS Studio 更轻的替代品吗？",
   "faq2_a": "就录制而言，是的。ObsLitePlus 和 OBS Studio 布局相同（预览、来源、混音器、控制），叫法也一样，但它只负责录制：没有直播、场景和插件。作为交换，它占用的内存也更少。如果你要直播或搭建场景，OBS Studio 才是合适的工具。",
   "faq3_q": "ObsLitePlus 是 OBS 项目做的吗？",
@@ -179,6 +179,7 @@
   "ft_changelog": "更新日志",
   "ft_issues": "反馈问题",
   "ft_security": "安全",
+  "ft_privacy": "隐私",
   "legal": "ObsLitePlus 是一个独立项目，与 OBS 项目及 OBS Studio 没有关联，也未获其认可或赞助。“OBS”和“OBS Studio”是其各自所有者的商标。",
   "page_weight": "MIT 许可证 · 本页：{{PAGE_KB}} KB，无 Cookie、无追踪器、无网络字体。"
 }

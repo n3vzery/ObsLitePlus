@@ -146,13 +146,13 @@
   "s3_t": "Fatto",
   "s3_p": "Il tuo MP4 è nella cartella <strong>Video</strong>, con l'ora di inizio come nome. <strong>File › Mostra registrazioni</strong> la apre.",
   "callout_1": "<strong>La prima volta Windows potrebbe mostrare «PC protetto da Windows».</strong> ObsLitePlus è firmato con OpenPGP invece che con un certificato di firma del codice a pagamento, quindi SmartScreen non lo riconosce ancora. Fai clic su <strong>Ulteriori informazioni</strong> e poi su <strong>Esegui comunque</strong>.",
-  "callout_2": "Ogni file ha una <a href='https://github.com/sambukuper/ObsLitePlus/releases/latest'>firma PGP</a> e un'attestazione di build di GitHub, così puoi <a href='https://github.com/sambukuper/ObsLitePlus#verifying-a-release'>verificare che sia autentico</a>. Il codice sorgente è pubblico su GitHub.",
+  "callout_2": "Ogni file ha una <a href='https://github.com/n3vzery/ObsLitePlus/releases/latest'>firma PGP</a> e un'attestazione di build di GitHub, così puoi <a href='https://github.com/n3vzery/ObsLitePlus#verifying-a-release'>verificare che sia autentico</a>. Il codice sorgente è pubblico su GitHub.",
   "req_win_1": "Windows 10 (versione 2004 o successiva) o Windows 11, a 64 bit.",
   "req_win_2": "Una GPU con driver funzionante: NVIDIA, Intel o AMD. Senza encoder hardware subentra l'encoder software di Windows (più CPU).",
   "faq_kicker": "FAQ",
   "faq_title": "Domande e risposte.",
   "faq1_q": "Qual è il miglior registratore dello schermo per un PC poco potente?",
-  "faq1_a": "Uno che lasci la codifica alla scheda video e non si porti dietro nulla che non usi. ObsLitePlus è fatto proprio per questo: registra con l'encoder hardware della GPU (NVENC, Quick Sync, AMF), pesa {{MSI_SIZE}} da scaricare e usa circa 100 MB di memoria con l'anteprima attiva. Serve una GPU o una grafica integrata con driver funzionante; quasi tutte le grafiche Intel, AMD e NVIDIA dell'ultimo decennio hanno un encoder H.264 hardware.",
+  "faq1_a": "Uno che lasci la codifica alla scheda video e non si porti dietro nulla che non usi. ObsLitePlus è fatto proprio per questo: registra con l'encoder hardware della GPU (NVENC, Quick Sync, AMF), pesa {{MSI_SIZE}} da scaricare e usa circa 80 MB di memoria con l'anteprima attiva. Serve una GPU o una grafica integrata con driver funzionante; quasi tutte le grafiche Intel, AMD e NVIDIA dell'ultimo decennio hanno un encoder H.264 hardware.",
   "faq2_q": "ObsLitePlus è un'alternativa più leggera a OBS Studio?",
   "faq2_a": "Per registrare, sì. ObsLitePlus ha la stessa disposizione di OBS Studio (anteprima, Sorgenti, Mixer audio, Controlli) e i suoi termini, ma registra soltanto: niente streaming, scene o plugin. In cambio usa meno memoria. Se fai streaming o costruisci scene, OBS Studio è lo strumento giusto.",
   "faq3_q": "ObsLitePlus è fatto dal progetto OBS?",
@@ -179,6 +179,7 @@
   "ft_changelog": "Modifiche",
   "ft_issues": "Segnala un problema",
   "ft_security": "Sicurezza",
+  "ft_privacy": "Privacy",
   "legal": "ObsLitePlus è un progetto indipendente. Non è affiliato, approvato o sponsorizzato dal progetto OBS né da OBS Studio. «OBS» e «OBS Studio» sono marchi dei rispettivi proprietari.",
   "page_weight": "Licenza MIT · Questa pagina: {{PAGE_KB}} KB, senza cookie, tracker o font web."
 }

@@ -48,6 +48,7 @@ jobs:
         run: |
           dotnet tool install --global wix --version 6.0.2
           wix extension add --global WixToolset.UI.wixext/6.0.2
+      # The portable zip and the MSI, with the same executable in both.
       - name: Package
         shell: pwsh
         run: |
@@ -69,7 +70,7 @@ jobs:
 
   checksums:
     needs: [windows]
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     # Only this job signs, and only the attestation: it needs an OIDC token for Sigstore.
     permissions:
@@ -80,8 +81,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: windows
           path: dist
-          merge-multiple: true
       - name: SHA256SUMS
         working-directory: dist
         shell: bash
@@ -91,8 +92,17 @@ jobs:
       # Signed SLSA build provenance for every file in SHA256SUMS: this repository, this
       # workflow and this commit built it. Kept by GitHub after the artifacts expire.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
         with:
           subject-checksums: dist/SHA256SUMS
+      # The attestation as a file, to verify the release files without asking GitHub for it
+      # (`gh attestation verify --bundle`). It is not in SHA256SUMS: it signs them.
+      - name: Sigstore bundle
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          version=$(ls dist/*.msi | sed -n 's/.*obs-lite-plus-\(.*\)-windows-x64\.msi$/\1/p')
+          cp "$BUNDLE" "dist/obs-lite-plus-$version.sigstore.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: obs-lite-plus-${{ github.sha }}

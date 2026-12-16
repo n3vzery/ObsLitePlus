@@ -1,7 +1,10 @@
 //! German.
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("General", "Allgemein"),
+    ("Audio", "Audio"),
     ("Could not save the settings: {}", "Die Einstellungen konnten nicht gespeichert werden: {}"),
+    ("Could not read the settings: {}. The defaults are used until ObsLitePlus restarts.", "Die Einstellungen konnten nicht gelesen werden: {}. Bis zum Neustart von ObsLitePlus gelten die Standardwerte."),
     ("Check for updates…", "Nach Updates suchen…"),
     ("Checking for updates…", "Suche nach Updates…"),
     ("ObsLitePlus is up to date.", "ObsLitePlus ist auf dem neuesten Stand."),
@@ -43,6 +46,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Windows stopped capturing this window. Use Display Capture instead.",
         "Windows hat die Aufnahme dieses Fensters beendet. Nutze stattdessen Bildschirmaufnahme.",
+    ),
+    (
+        "macOS stopped capturing this window. Use Display Capture instead.",
+        "macOS hat die Aufnahme dieses Fensters beendet. Nutze stattdessen Bildschirmaufnahme.",
     ),
     ("Start / Stop Recording", "Aufnahme starten / stoppen"),
     ("Pause / Resume Recording", "Aufnahme pausieren / fortsetzen"),
@@ -186,7 +193,9 @@ pub const TEXT: &[(&str, &str)] = &[
     ("the camera stopped sending pictures", "die Kamera sendet keine Bilder mehr"),
     ("the audio input stopped sending sound", "die Audioquelle sendet keinen Ton mehr"),
     ("Standard Quality, Small File Size", "Standardqualität, kleine Dateigröße"),
+    ("Good Quality, Small-Medium File Size", "Gute Qualität, kleine bis mittlere Dateigröße"),
     ("High Quality, Medium File Size", "Hohe Qualität, mittlere Dateigröße"),
+    ("Very High Quality, Medium-Large File Size", "Sehr hohe Qualität, mittlere bis große Dateigröße"),
     ("Indistinguishable Quality, Large File Size", "Nicht unterscheidbare Qualität, große Dateigröße"),
     ("Native", "Nativ"),
         ("camera not found", "Kamera nicht gefunden"),
@@ -211,4 +220,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Show notifications", "Benachrichtigungen anzeigen"),
     ("Enable Preview", "Vorschau aktivieren"),
     ("Preview disabled · right-click to enable it", "Vorschau deaktiviert · Rechtsklick zum Aktivieren"),
+
+    // macOS
 ];

@@ -146,13 +146,13 @@
   "s3_t": "Pronto",
   "s3_p": "Seu MP4 fica na pasta <strong>Vídeos</strong>, com o nome da hora em que começou. <strong>Arquivo › Mostrar gravações</strong> abre a pasta.",
   "callout_1": "<strong>Na primeira vez, o Windows pode mostrar “O Windows protegeu o computador”.</strong> O ObsLitePlus é assinado com OpenPGP em vez de um certificado de assinatura de código pago do Windows, por isso o SmartScreen ainda não o reconhece. Clique em <strong>Mais informações</strong> e depois em <strong>Executar assim mesmo</strong>.",
-  "callout_2": "Cada arquivo tem uma <a href='https://github.com/sambukuper/ObsLitePlus/releases/latest'>assinatura PGP</a> e uma atestação de build do GitHub, para você <a href='https://github.com/sambukuper/ObsLitePlus#verifying-a-release'>verificar que é autêntico</a>. O código-fonte é público no GitHub.",
+  "callout_2": "Cada arquivo tem uma <a href='https://github.com/n3vzery/ObsLitePlus/releases/latest'>assinatura PGP</a> e uma atestação de build do GitHub, para você <a href='https://github.com/n3vzery/ObsLitePlus#verifying-a-release'>verificar que é autêntico</a>. O código-fonte é público no GitHub.",
   "req_win_1": "Windows 10 (versão 2004 ou posterior) ou Windows 11, 64 bits.",
   "req_win_2": "Uma GPU com driver funcionando: NVIDIA, Intel ou AMD. Sem codificador por hardware, o codificador por software do Windows assume (mais CPU).",
   "faq_kicker": "Perguntas",
   "faq_title": "Perguntas respondidas.",
   "faq1_q": "Qual é o melhor gravador de tela para um PC fraco?",
-  "faq1_a": "Um que passe a codificação para a placa de vídeo e não carregue nada que você não usa. O ObsLitePlus foi feito exatamente para isso: grava com o codificador por hardware da GPU (NVENC, Quick Sync, AMF), é um download de {{MSI_SIZE}} e usa cerca de 100 MB de memória com a prévia ativa. Precisa de uma GPU ou de gráficos integrados com driver funcionando; a maioria das placas Intel, AMD e NVIDIA da última década tem um codificador H.264 por hardware.",
+  "faq1_a": "Um que passe a codificação para a placa de vídeo e não carregue nada que você não usa. O ObsLitePlus foi feito exatamente para isso: grava com o codificador por hardware da GPU (NVENC, Quick Sync, AMF), é um download de {{MSI_SIZE}} e usa cerca de 80 MB de memória com a prévia ativa. Precisa de uma GPU ou de gráficos integrados com driver funcionando; a maioria das placas Intel, AMD e NVIDIA da última década tem um codificador H.264 por hardware.",
   "faq2_q": "O ObsLitePlus é uma alternativa mais leve ao OBS Studio?",
   "faq2_a": "Para gravar, sim. O ObsLitePlus tem o mesmo layout do OBS Studio (prévia, Fontes, Mixer de áudio, Controles) e usa os mesmos nomes do OBS, mas só grava: sem transmissão ao vivo, cenas ou plugins. Em troca, ele usa menos memória. Se você transmite ou monta cenas, o OBS Studio é a ferramenta certa.",
   "faq3_q": "O ObsLitePlus é feito pelo OBS Project?",
@@ -179,6 +179,7 @@
   "ft_changelog": "Histórico de mudanças",
   "ft_issues": "Relatar um problema",
   "ft_security": "Segurança",
+  "ft_privacy": "Privacidade",
   "legal": "O ObsLitePlus é um projeto independente. Não é afiliado, endossado nem patrocinado pelo OBS Project ou pelo OBS Studio. “OBS” e “OBS Studio” são marcas registradas de seus respectivos donos.",
   "page_weight": "Licença MIT · Esta página: {{PAGE_KB}} KB, sem cookies, rastreadores nem fontes da web."
 }

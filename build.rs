@@ -108,6 +108,7 @@ fn main() {
     let ico_path = out.join("icon.ico");
     fs::write(&ico_path, ico(&[16, 24, 32, 48, 64, 256])).unwrap();
 
+
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon(ico_path.to_str().unwrap());

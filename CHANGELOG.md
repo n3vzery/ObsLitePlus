@@ -7,6 +7,178 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.11] - 2026-12-14
+
+### Added
+
+- Experimental macOS support, built from source (no signed app): Display and Window Capture and
+  desktop audio through ScreenCaptureKit, the microphone and webcams, H.264 with VideoToolbox and
+  AAC with AudioToolbox, in the same crash-safe MP4 as on the other systems, with the replay
+  buffer, pause, regions and screenshots. Tested only on macOS 27 on a MacBook Air (M4), with its
+  built-in microphone and camera; *Application Audio Capture*, global hotkeys and the menu-bar
+  icon's menu are there but not tested yet. One Terminal command (`packaging/macos/install.sh`)
+  builds and installs it, and updates it when run again. See the README's macOS section.
+
+### Changed
+
+- The preview pictures made on the CPU (on Linux, and on Windows where the graphics card cannot
+  make them) are scaled about 25 % faster, with the same pixels.
+- On Windows, the preview pictures are made small on the graphics card, and only the small
+  picture is read back, instead of reading the whole screen back and averaging it on the CPU. The
+  pixels are the same. With the window open and something moving on the screen, Obs Lite used
+  about 3.9 % of one core instead of 5.5 % in a test with the preview at 5 fps, and the capture
+  thread about a third of its time before; with a microphone on and the screen still, 6.6 %
+  instead of 8.2 %. With Display Capture it also uses about 2 MB less memory; with Window Capture
+  of a small window, about 5 MB more (the graphics driver's share for the shader).
+- The audio meters no longer keep the window drawing when they cannot be seen or show nothing. On
+  Windows, while another window covers Obs Lite whole (a game in front, for example), the meters
+  rest, as when it is minimized, and start again when it shows. Sound starting on a muted input,
+  or on a microphone waiting for its push-to-talk key, no longer wakes the window, and sound
+  starting wakes it once instead of twice. In a test with the microphone on and a quiet room, Obs
+  Lite used 1.3 % of one core instead of 7.8 % while covered, 2.1 % instead of 8.0 % with
+  push-to-talk waiting, and 9.0 % instead of 11.3 % in view. A meter turned up above 100 % now
+  also wakes the window for a sound too quiet to show at 100 %.
+- On Windows, the frames waiting for the hardware encoder are made as they are needed, instead of
+  twelve at the start of every recording: while the encoder keeps up, five are used. Recording
+  1080p60 used about 25 MB less memory in a test (236 MB instead of 261 MB); at 4K the seven
+  frames no longer made are about 85 MB. The room for the encoder to fall behind is the same.
+- On Windows, a screen being captured is no longer copied a second time on the graphics card
+  for screenshots: the screenshot reads the captured picture itself. In a test on a 1080p screen
+  with an integrated graphics card, Obs Lite used about 8 MB less memory, idle (85 MB instead of
+  93 MB) and recording; on a 4K screen the copy was 33 MB.
+- The window's font atlas is made at most 4096 pixels wide instead of as wide as the graphics
+  card allows (16384 on many), which wasted part of every row it added: about 1.2 MB less memory
+  idle in a test.
+- On Windows, in Chinese or Japanese, the system font with those characters is mapped into
+  memory instead of read into it whole, so only the parts drawn are loaded: Obs Lite used 13 MB
+  less memory in Japanese and 19 to 20 MB less in Chinese in a test, the same as in English.
+- On Windows, Obs Lite writes the MP4 files itself, as it already did on macOS, instead of
+  through Media Foundation's MP4 writer. Each saved replay left Media Foundation holding on to
+  memory until the replay buffer was turned off: in a test with a 2-minute replay buffer, Obs
+  Lite used 279 MB after four saves instead of 372 MB, and at most 279 MB while saving instead of
+  392 MB. Recording uses 2 to 3 MB less memory and the same CPU; the files are the same size.
+- On Windows, when a recording is the screen's size, the picture is turned into the encoder's
+  format by two small shaders on the graphics card, as OBS Studio does, instead of the graphics
+  card's video processor, which took about 35 MB of memory. Recording 1080p60 used 208 to 213 MB
+  instead of 242 to 248 MB in a test, and the replay buffer 220 to 223 MB instead of 255 to
+  259 MB; the graphics card did less work, and the picture is the same. A recording of another
+  size is still scaled by the video processor, as is a card whose shaders draw it wrong.
+
+### Fixed
+
+- The webcam is in a recording from its first frame. It used to come only with the camera's next
+  picture after the recording started, so the first frame or two (up to 33 ms with a 30 fps
+  webcam) showed the screen alone.
+- A screenshot that cannot be written no longer leaves a partial PNG in the recordings folder.
+- A recording or replay no longer overwrites a file created after its name was chosen; the save
+  reports an error instead.
+- On Linux, a connection from the camera portal that has already closed is no longer handed to
+  GStreamer's PipeWire device provider, which sometimes waited forever on one (it hung the tests
+  now and then); the camera list is empty that time instead.
+
+## [0.9.10] - 2026-12-12
+
+### Added
+
+- Each release also has its build provenance attestation as a file
+  (`obs-lite-<version>.sigstore.json`), to verify the files without asking GitHub for it, and an
+  SBOM in CycloneDX format for Windows and for Linux (`*.cdx.json`) listing the crates compiled
+  in, with their versions, licenses and hashes.
+- A Stretch to 16:9 checkbox (right-click the source, next to Capture Cursor). It widens a
+  source narrower than 16:9 to fill the 16:9 frame at its height, so a narrower display records
+  with no black bars at its sides. It is one setting for all sources. A window resized during
+  the recording is shown as without Stretch, except on Linux with a GPU, where it stays
+  stretched. The widened frame is at most 3840x2160, which hardware encoders take at 60 fps.
+- Two more recording quality presets in Settings › Output, between the three there were: Good
+  Quality (9 Mbit/s at 1080p60, between 6 and 12) and Very High Quality (18 Mbit/s, between 12
+  and 24). Like the others, they scale with the resolution and frame rate.
+
+### Changed
+
+- The webcam's picture in the preview is updated at the preview's rate (5 a second by default,
+  Settings › Video), like the screen's, instead of with every picture the camera sends (up to 30
+  a second), and is made with one copy fewer. With the webcam on and the window open, Obs Lite
+  used 10.5 % instead of 13.7 % of one core in a test with no sound playing, and 14.2 % instead of
+  16.2 % with music, with a camera sending 10 pictures a second. Recordings still get every camera
+  picture.
+- A preview picture that is the same as the one shown no longer draws the window again. Drawing
+  the window made Windows report a changed screen, even with Obs Lite hidden from capture, so on
+  a still screen the window kept drawing itself at the preview's rate. With the window in view and
+  nothing else moving, Obs Lite now uses about 0.5 % of one core instead of 3.6 % with the
+  preview at 5 fps, and about 2.6 % instead of 23 % at 30 fps.
+- The webcam's picture is scaled to its place in the recording about three times faster, with the
+  same result: at 1080p with the webcam at its default size, 1.05 ms a picture instead of 3.4,
+  about 6 % of one core less while recording with a webcam sending 30 pictures a second.
+- On Linux, each webcam picture is copied row by row into a buffer of its size instead of byte by
+  byte: about four times faster (0.7 ms instead of 3.1 for a 1280x720 picture, timed on Windows
+  with the same code), for every picture the camera sends.
+- While recording, the window wakes just after the timer's next second instead of every quarter
+  of a second, so it draws about once a second instead of four times when nothing else changes.
+  The timer also shows each new second sooner (within about 30 ms instead of up to 250 ms).
+- On Windows, while recording, a frame due when nothing on the screen or the webcam changed since
+  the last one reuses that frame's conversion for the encoder instead of converting the same
+  picture again, and the thread that makes frames sleeps until the next one is due instead of
+  waking every few milliseconds. On a still screen at 1080p60, Obs Lite used about 15 % fewer CPU
+  cycles (about 2.5 % of one core less); the recording is the same.
+- On Windows, the microphone is read when Windows says a packet is ready, instead of being looked
+  at every 5 ms: its thread uses half the CPU, and its packets reach the mixer more evenly (at
+  most about 11 ms apart instead of 15).
+- On Windows, the webcam's pictures are turned into RGB by Media Foundation's advanced converter
+  instead of the simple one, with the colours they had. With a 720p webcam at 30 fps and the
+  window open, Obs Lite used 11 % of one core instead of 19 %, and about 10 MB more memory.
+- On Windows, each webcam picture is copied into the memory of the one before once nothing shows
+  it any more, instead of a new buffer for each. The camera's thread uses less than half the CPU
+  (40 million cycles a second instead of 94 with a 720p webcam), and Obs Lite as a whole 18 % less.
+- The webcam's picture in the preview goes on screen with the screen's picture, in one redraw of
+  the window instead of one each. On a moving screen with the webcam on, the window is redrawn 5
+  times a second instead of 10 (preview at 5 fps), and Obs Lite used 10.0 % of one core instead
+  of 12.2 %. On a still screen the webcam's picture keeps its own clock, as before.
+- On Windows, no preview pictures are made while another program's window hides the whole Obs
+  Lite window, as a game or a maximized browser over it: as when it is minimized. On a moving
+  screen with the window covered, Obs Lite used 37 million CPU cycles a second instead of 128
+  (about 1.2 % of one core instead of 4.2 %). Only one window over all of it counts, and never
+  one that can be seen through, so the preview never stops while any of it is in sight; it goes
+  on with the next picture once the window shows.
+- On Linux, recording with the webcam when frames are drawn on the CPU (no VA-API), the frame
+  with the webcam on top is made again only when the screen or the webcam changed, in the memory
+  of the last one, instead of a new 8 MB copy for every frame (60 a second at 1080p60).
+- On Linux, when not recording, the webcam's pictures are converted only as often as the preview
+  can use them (two for each preview picture: 10 a second at the default 5 fps) instead of all
+  the camera sends (up to 30); the others are dropped before they are converted. While recording,
+  all of them still are.
+
+### Fixed
+
+- A screenshot refuses a file name taken by another save after it was chosen, reporting an
+  error instead of overwriting that file. Saves in the same app still get different names.
+- The General and Audio pages in Settings, and the General heading, now use the chosen language
+  instead of keeping their English/Spanish names.
+- On Linux, rebinding global hotkeys discards errors from the previous portal request. An old
+  failure no longer disables push-to-talk after the replacement binding succeeds.
+- Settings no longer saves a hotkey containing the Windows/Super key as a different hotkey
+  without that modifier. It keeps waiting for a supported combination instead.
+- A long status message or saved-file path no longer pushes the timer and CPU reading beyond
+  the window's edge. The message uses the space left after the indicators and update link.
+- Closing Obs Lite while a recording is being saved waits for the save to finish, even if it
+  takes more than ten seconds, instead of exiting while the MP4 is still being written.
+- If damaged settings cannot be moved to `settings.json.bad`, Obs Lite reports the failure and
+  leaves the original file alone instead of saving over its only copy.
+- On Windows, starting Obs Lite again while it runs (for example minimized to the tray, with no
+  taskbar button) brings back the open window instead of starting a second Obs Lite, which used
+  twice the resources, could not use the hotkeys and saved its settings over the first one's. A
+  portable copy with its own settings still runs beside it.
+- On Windows, Window Capture finds the saved window again at start-up when its title changed in the
+  meantime (Discord shows the channel in it), instead of capturing the main display. If the exact
+  title is not there and the application has only one window open, that one is used.
+- At start-up, Obs Lite forgets the recording it repairs before repairing it, not when it closes.
+  If a damaged file ever made the repair crash, only that start would end; the next ones would not
+  try it again.
+- If the settings file cannot be read at start-up (another program holds it, such as a sync tool
+  or an antivirus, or access is denied), Obs Lite says so and starts with the defaults, but no
+  longer saves them over the file when it closes, which lost the user's settings. It tries again
+  for a moment first, and the next start reads the file as usual. While the file cannot be read,
+  a save also leaves it alone instead of losing the recording to repair saved in it.
+
 ## [0.9.9] - 2026-12-07
 
 ### Added
@@ -699,7 +871,9 @@ changes.
 - Minimum supported Rust version: 1.95.
 - Releases ship `THIRD-PARTY-LICENSES.html` with the licenses of the bundled crates.
 
-[Unreleased]: https://github.com/25Dark25/ObsLite/compare/v0.9.9...HEAD
+[Unreleased]: https://github.com/25Dark25/ObsLite/compare/v0.9.11...HEAD
+[0.9.11]: https://github.com/25Dark25/ObsLite/compare/v0.9.10...v0.9.11
+[0.9.10]: https://github.com/25Dark25/ObsLite/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/25Dark25/ObsLite/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/25Dark25/ObsLite/compare/v0.9.7...v0.9.8
 [0.9.7]: https://github.com/25Dark25/ObsLite/compare/v0.9.6...v0.9.7

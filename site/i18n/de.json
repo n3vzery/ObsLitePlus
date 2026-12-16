@@ -146,13 +146,13 @@
   "s3_t": "Fertig",
   "s3_p": "Dein MP4 liegt im Ordner <strong>Videos</strong>, benannt nach der Startzeit. <strong>Datei › Aufnahmen anzeigen</strong> öffnet ihn.",
   "callout_1": "<strong>Windows zeigt beim ersten Mal eventuell „Der Computer wurde durch Windows geschützt“.</strong> ObsLitePlus ist mit OpenPGP signiert statt mit einem kostenpflichtigen Codesignaturzertifikat, deshalb kennt SmartScreen es noch nicht. Klicke auf <strong>Weitere Informationen</strong> und dann auf <strong>Trotzdem ausführen</strong>.",
-  "callout_2": "Jede Datei hat eine <a href='https://github.com/sambukuper/ObsLitePlus/releases/latest'>PGP-Signatur</a> und eine Build-Attestierung von GitHub, damit du <a href='https://github.com/sambukuper/ObsLitePlus#verifying-a-release'>prüfen kannst, dass sie echt ist</a>. Der Quellcode ist öffentlich auf GitHub.",
+  "callout_2": "Jede Datei hat eine <a href='https://github.com/n3vzery/ObsLitePlus/releases/latest'>PGP-Signatur</a> und eine Build-Attestierung von GitHub, damit du <a href='https://github.com/n3vzery/ObsLitePlus#verifying-a-release'>prüfen kannst, dass sie echt ist</a>. Der Quellcode ist öffentlich auf GitHub.",
   "req_win_1": "Windows 10 (ab Version 2004) oder Windows 11, 64 Bit.",
   "req_win_2": "Eine GPU mit funktionierendem Treiber: NVIDIA, Intel oder AMD. Ohne Hardware-Encoder übernimmt der Software-Encoder von Windows (mehr CPU).",
   "faq_kicker": "FAQ",
   "faq_title": "Fragen und Antworten.",
   "faq1_q": "Welcher Bildschirmrekorder ist der beste für einen schwachen PC?",
-  "faq1_a": "Einer, der das Kodieren der Grafikkarte überlässt und nichts mitschleppt, was du nicht nutzt. Genau dafür ist ObsLitePlus gemacht: Es nimmt mit dem Hardware-Encoder der GPU auf (NVENC, Quick Sync, AMF), ist ein {{MSI_SIZE}}-Download und braucht mit laufender Vorschau etwa 100 MB Speicher. Nötig ist eine GPU oder integrierte Grafik mit funktionierendem Treiber; fast alle Grafikchips von Intel, AMD und NVIDIA aus dem letzten Jahrzehnt haben einen H.264-Hardware-Encoder.",
+  "faq1_a": "Einer, der das Kodieren der Grafikkarte überlässt und nichts mitschleppt, was du nicht nutzt. Genau dafür ist ObsLitePlus gemacht: Es nimmt mit dem Hardware-Encoder der GPU auf (NVENC, Quick Sync, AMF), ist ein {{MSI_SIZE}}-Download und braucht mit laufender Vorschau etwa 80 MB Speicher. Nötig ist eine GPU oder integrierte Grafik mit funktionierendem Treiber; fast alle Grafikchips von Intel, AMD und NVIDIA aus dem letzten Jahrzehnt haben einen H.264-Hardware-Encoder.",
   "faq2_q": "Ist ObsLitePlus eine leichtere Alternative zu OBS Studio?",
   "faq2_a": "Zum Aufnehmen, ja. ObsLitePlus hat denselben Aufbau wie OBS Studio (Vorschau, Quellen, Audiomixer, Steuerung) und die Begriffe von OBS, nimmt aber nur auf: kein Streaming, keine Szenen, keine Plugins. Dafür braucht es weniger Speicher. Wer streamt oder Szenen baut, ist mit OBS Studio richtig.",
   "faq3_q": "Wird ObsLitePlus vom OBS-Projekt entwickelt?",
@@ -179,6 +179,7 @@
   "ft_changelog": "Änderungen",
   "ft_issues": "Problem melden",
   "ft_security": "Sicherheit",
+  "ft_privacy": "Datenschutz",
   "legal": "ObsLitePlus ist ein unabhängiges Projekt. Es ist weder mit dem OBS-Projekt oder OBS Studio verbunden noch von ihnen unterstützt oder gesponsert. „OBS“ und „OBS Studio“ sind Marken ihrer jeweiligen Inhaber.",
   "page_weight": "MIT-Lizenz · Diese Seite: {{PAGE_KB}} KB, ohne Cookies, Tracker oder Webfonts."
 }

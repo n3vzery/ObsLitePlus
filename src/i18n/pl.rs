@@ -1,7 +1,10 @@
 //! Polish.
 
 pub const TEXT: &[(&str, &str)] = &[
+    ("General", "Ogólne"),
+    ("Audio", "Audio"),
     ("Could not save the settings: {}", "Nie udało się zapisać ustawień: {}"),
+    ("Could not read the settings: {}. The defaults are used until ObsLitePlus restarts.", "Nie udało się odczytać ustawień: {}. Do ponownego uruchomienia ObsLitePlus używane są domyślne."),
     ("Check for updates…", "Sprawdź aktualizacje…"),
     ("Checking for updates…", "Sprawdzanie aktualizacji…"),
     ("ObsLitePlus is up to date.", "ObsLitePlus jest aktualny."),
@@ -43,6 +46,10 @@ pub const TEXT: &[(&str, &str)] = &[
     (
         "Windows stopped capturing this window. Use Display Capture instead.",
         "Windows przestał przechwytywać to okno. Użyj zamiast tego Przechwytywania ekranu.",
+    ),
+    (
+        "macOS stopped capturing this window. Use Display Capture instead.",
+        "macOS przestał przechwytywać to okno. Użyj zamiast tego Przechwytywania ekranu.",
     ),
     ("Start / Stop Recording", "Rozpocznij / Zatrzymaj nagrywanie"),
     ("Pause / Resume Recording", "Wstrzymaj / Wznów nagrywanie"),
@@ -189,7 +196,9 @@ pub const TEXT: &[(&str, &str)] = &[
     ("the camera stopped sending pictures", "kamera przestała wysyłać obraz"),
     ("the audio input stopped sending sound", "wejście audio przestało wysyłać dźwięk"),
     ("Standard Quality, Small File Size", "Standardowa jakość, mały rozmiar pliku"),
+    ("Good Quality, Small-Medium File Size", "Dobra jakość, niewielki rozmiar pliku"),
     ("High Quality, Medium File Size", "Wysoka jakość, średni rozmiar pliku"),
+    ("Very High Quality, Medium-Large File Size", "Bardzo wysoka jakość, spory rozmiar pliku"),
     ("Indistinguishable Quality, Large File Size", "Jakość nie do odróżnienia, duży rozmiar pliku"),
     ("Native", "Natywna"),
         ("camera not found", "nie znaleziono kamery"),
@@ -214,4 +223,6 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Show notifications", "Pokazuj powiadomienia"),
     ("Enable Preview", "Włącz podgląd"),
     ("Preview disabled · right-click to enable it", "Podgląd wyłączony · kliknij prawym przyciskiem, aby go włączyć"),
+
+    // macOS
 ];

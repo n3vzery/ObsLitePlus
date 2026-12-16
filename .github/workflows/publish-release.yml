@@ -25,17 +25,20 @@ on:
         required: true
         default: "obs-lite-plus-ccccad15e55eac2890c6695771892cc0b33f98f3"
 
-permissions:
-  contents: write
-  actions: read
+permissions: {}
 
 jobs:
   publish:
+    permissions:
+      contents: write
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       # gh release create needs a git checkout to resolve the tag target.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows
@@ -73,9 +76,9 @@ jobs:
             **Verification**
             - SHA-256 hashes are in SHA256SUMS; each file also carries a GitHub build attestation.
         run: |
-          gh release create "${{ inputs.tag }}" \
+          gh release create "$TAG" \
             --target main \
-            --title "${{ inputs.title }}" \
+            --title "$TITLE" \
             --notes "$NOTES" \
             dist/obs-lite-plus-*-portable-windows-x64.zip \
             dist/obs-lite-plus-*-windows-x64.msi \

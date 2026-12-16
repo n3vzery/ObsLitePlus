@@ -4,7 +4,7 @@ Lightweight screen recorder for Windows, a small alternative to OBS Studio for r
 a single ~8 MB `.exe`, with no bundled browser. The interface
 follows OBS Studio, so OBS users find everything where they expect it.
 
-**Website and downloads: <https://sambukuper.github.io/ObsLitePlus/>** (in the same 11 languages as the app)
+**Website and downloads: <https://n3vzery.github.io/ObsLitePlus/>** (in the same 11 languages as the app)
 
 > **ObsLitePlus is an independent project.** It is not affiliated with, endorsed by or sponsored by
 > the OBS Project or OBS Studio. "OBS" and "OBS Studio" are trademarks of their respective owners.
@@ -15,12 +15,13 @@ follows OBS Studio, so OBS users find everything where they expect it.
 
 | Windows | Idle (preview + audio) | Recording 1080p60 + audio |
 |---|---|---|
-| Private memory | ~100 MB | ~270 MB |
+| Private memory | ~80 MB | ~110 MB |
 | CPU (16 threads) | ~0.3 % | ~1.5 % |
 
 Measured on Windows 11 on a laptop with an RTX 4060 GPU, encoding on its Intel integrated GPU
-(Quick Sync), without a webcam; your numbers will vary. About 40 MB of the recording figure is the
-queue of converted frames that keeps the encoder from dropping frames when it briefly stalls.
+(Quick Sync), without a webcam; your numbers will vary. About 15 MB of the recording figure is the
+converted frames the encoder is reading; if it briefly falls behind, up to about 22 MB more is set
+aside so that it does not drop frames.
 
 ## ObsLitePlus vs OBS Studio
 
@@ -40,7 +41,7 @@ ObsLitePlus does one thing, record, and leaves out what it would need a much lar
 | Formats | H.264 + AAC in MP4 | H.264, HEVC, AV1… in MP4, MKV, MOV… |
 | Interface languages | 11 | many |
 
-> **Status: early (0.9.9).** ObsLitePlus has been tested on Windows on a single machine
+> **Status: early (0.9.11).** ObsLitePlus has been tested on Windows on a single machine
 > (Windows 11, laptop with Intel and NVIDIA GPUs); see
 > [docs/TESTING.md](docs/TESTING.md) for what was and was not verified. It has
 > not had any security audit or independent code review. Most of the code was written with an AI
@@ -59,7 +60,7 @@ ObsLitePlus does one thing, record, and leaves out what it would need a much lar
 
 ## Quick start
 
-1. Download from [Releases](https://github.com/sambukuper/ObsLitePlus/releases) and
+1. Download from [Releases](https://github.com/n3vzery/ObsLitePlus/releases) and
    [verify](#verifying-a-release) either:
    - `obs-lite-plus-X.Y.Z-windows-x64.msi`, the installer: it needs no administrator rights, installs
      to `%LOCALAPPDATA%\Programs\ObsLitePlus`, adds *ObsLitePlus* to the Start menu and, if you tick the
@@ -77,13 +78,17 @@ Same layout as OBS Studio and its dark *Yami* palette, with OBS's wording
 
 - **Preview** on top and, below it, the **Sources**, **Audio Mixer** and **Controls** docks.
   Right-click the preview to take a screenshot, or untick *Enable Preview* to stop drawing it:
-  ObsLitePlus then uses about half the CPU while the window is open.
+  with something moving on the screen, ObsLitePlus then uses about a third less CPU while the
+  window is open.
 - **Sources › +**: *Display Capture*, *Window Capture*, *Application Audio Capture* (the sound of
   one application, with its own mixer channel) or *Video Capture Device* (a webcam shown on the
   recording; drag it on the preview to move it, or its corner to resize it, also while recording,
   and it stays there).
-  **Right-click a source** for its options: capture the cursor and *Select Region…* to record only
-  part of a display or window; remove the application audio or the webcam.
+  **Right-click a source** for its options: capture the cursor, *Transform* (*Fit to screen* or
+  *Stretch to screen*, as in OBS: with a *Base (Canvas) Resolution* set in *Settings › Video*, a
+  narrower source fills the canvas instead of leaving black bars; with a region selected, the
+  transform does nothing), and *Select Region…* to record only part of a display or window; remove
+  the application audio or the webcam.
 - **Audio Mixer**: desktop audio and *Mic/Aux*, each with a stereo meter that holds its peaks, a
   volume slider with its level in dB (100 % in the middle, up to +12 dB for a quiet source; it
   moves only when dragged by its handle, and a double click goes back to 100 %), and a mute
@@ -149,7 +154,7 @@ Same layout as OBS Studio and its dark *Yami* palette, with OBS's wording
   system's font for those characters; without one, ObsLitePlus shows in English and says why.
 - **Update notice**: at start-up it asks GitHub for the latest release and, if there is a newer
   one, says so in a dialog (and in the status bar) with a link to the
-  [website](https://sambukuper.github.io/ObsLitePlus/), which offers the same kind of file: the
+  [website](https://n3vzery.github.io/ObsLitePlus/), which offers the same kind of file: the
   installer if ObsLitePlus was installed with it, otherwise the portable zip.
   *File › Check for updates…* checks again, even with the start-up check off, and
   reports a failed check or that the app is up to date. It also shows a release you skipped.
@@ -160,7 +165,8 @@ Same layout as OBS Studio and its dark *Yami* palette, with OBS's wording
   asked; Settings › General turns the start-up check off.
 - Sharp preview at 5 fps (up to 30 in Settings › Video, which uses more CPU; recordings are not
   affected): frames are scaled down to the size the preview is drawn at, averaging every pixel,
-  so text stays legible.
+  so text stays legible. The webcam in the preview follows the same rate; it is recorded at its
+  own.
 
 ## Configuration
 
@@ -179,7 +185,7 @@ so not *Program Files*.
 
 With *Show notifications* on (*Settings › General*), a notification says when a recording, a replay
 or a screenshot has been saved. On Windows the app then registers its name for notifications in
-`HKCU\Software\Classes\AppUserModelId\io.github.sambukuper.ObsLitePlus`; uninstalling removes it, and
+`HKCU\Software\Classes\AppUserModelId\io.github.n3vzery.ObsLitePlus`; uninstalling removes it, and
 with the portable version it can be deleted by hand. On Windows, a hotkey that starts or stops the
 recording or the replay buffer also shows a small notice at the top of the screen for two seconds,
 kept out of every capture (a notification there would end up in a recording of the screen).
@@ -200,8 +206,8 @@ Recordings are named after their start time (`2026-10-16 13-45-02.mp4`) and scre
   fit (never up, so a smaller window stays sharp) and centred, with black around it.
 - On a laptop with two GPUs the image is captured, and so encoded, on the GPU driving the display
   (usually the integrated one).
-- A PC without a GPU driver (for example a virtual machine without graphics acceleration) cannot
-  record: colour conversion needs the GPU's video processor.
+- Windows: a PC without a GPU driver (for example a virtual machine without graphics acceleration)
+  cannot record: colour conversion needs the GPU's video processor.
 - One display or window source plus an optional webcam. No streaming, scenes, video filters or other
   codecs: ObsLitePlus only records.
 - Minimize to tray keeps the window minimized and removes its taskbar button (a hidden window would
@@ -231,14 +237,20 @@ file was built by this repository's *Release build* workflow, and from which com
 [GitHub CLI](https://cli.github.com/):
 
 ```sh
-gh attestation verify obs-lite-plus-<version>-portable-windows-x64.zip -R sambukuper/ObsLitePlus
+gh attestation verify obs-lite-plus-<version>-portable-windows-x64.zip -R n3vzery/ObsLitePlus
 ```
 
 You can also compare a file's SHA-256 with the one in the release notes:
-`sha256sum obs-lite-plus-0.9.9-portable-windows-x64.zip`, or on Windows
-`Get-FileHash obs-lite-plus-0.9.9-portable-windows-x64.zip -Algorithm SHA256`.
+`sha256sum obs-lite-plus-0.9.11-portable-windows-x64.zip`, or on Windows
+`Get-FileHash obs-lite-plus-0.9.11-portable-windows-x64.zip -Algorithm SHA256`.
+
+Releases after 0.9.9 also have that attestation as a file, `obs-lite-plus-<version>.sigstore.json`,
+to verify without asking GitHub for it (add `--bundle obs-lite-plus-<version>.sigstore.json` to the
+command above).
 
 ## Development
+
+Before a pull request, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Requires Rust 1.95 or later and the MSVC Build Tools with the Windows SDK (used to embed the icon).
 
@@ -276,7 +288,8 @@ screen (Duplication) / window (WGC) ─┐
 webcam (Media Foundation) ───────────┴─► GPU canvas (region crop + webcam overlay)
                                                 │
 recording clock ───────────────────► video thread converts the canvas every 1/fps
-                                     to NV12 (GPU video processor, scaling) into a queue
+                                     to NV12 (GPU shaders, or the video processor when scaling)
+                                     into a queue
 WASAPI desktop + mic + app ─► mixer paced by the same clock (fills silence)
                                                 │
       H.264 encoder (hardware, or software) + AAC encoder ─► packets ─┬─► MP4 writer
@@ -294,6 +307,23 @@ WASAPI desktop + mic + app ─► mixer paced by the same clock (fills silence)
 - `src/hotkeys.rs`: hotkeys as text in the settings; registering them is platform code.
 - `src/config.rs`: settings and their defaults.
 - `build.rs`: draws the icon and embeds it in the executable.
+
+## Privacy
+
+ObsLitePlus collects no data: no telemetry, no analytics, no accounts. Recordings, screenshots and
+settings stay on your computer, in the folders shown in Settings. On Windows it goes online only
+to GitHub, in these cases:
+
+- **Update check**, on by default: at start-up it asks `api.github.com` for the latest release.
+  *Settings › General* turns it off. *File › Check for updates…* makes the same request when you
+  choose it.
+- ***Update now***, only when you click it: it downloads the new installer from
+  `github.com/n3vzery/ObsLitePlus/releases`.
+
+Those requests carry nothing but the program's name and version (`obs-lite-plus/<version>`); GitHub sees
+your IP address like for any web page, under the
+[GitHub Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+Links in the app (the website, a release page) open in your browser.
 
 ## Security
 

@@ -8,6 +8,8 @@ mod camera;
 mod capture;
 mod config;
 mod media;
+#[cfg(any(windows, target_os = "macos"))]
+mod fmp4;
 mod mp4;
 mod profiler;
 mod hotkeys;
@@ -16,6 +18,10 @@ mod update;
 
 mod win;
 use win as platform;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "macos")]
+use mac as platform;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -38,6 +44,11 @@ fn main() -> eframe::Result {
         });
     }
 
+    // Started again while it runs (hidden in the tray, say): the open window comes back instead.
+    #[cfg(windows)]
+    if !platform::sys::single_instance(config::path()) {
+        return Ok(());
+    }
     let config = config::Config::load();
     let place = config.window.filter(|w| w.size.iter().all(|s| s.is_finite() && *s > 0.0));
     let icon = eframe::egui::IconData { rgba: ICON_RGBA.to_vec(), width: 64, height: 64 };
@@ -63,9 +74,10 @@ fn main() -> eframe::Result {
 /// `replay`, the last 3 s are also saved from the replay buffer, next to `out.mp4` as
 /// `out-replay.mp4`. With `preview`, preview pictures are made as in the app, 5 a second
 /// (`preview=30` for 30). With `shot`, a screenshot is taken halfway, next to `out.mp4` as
-/// `out-shot.png`. With `region`, a 960×540 region from (480, 270) is recorded; with `webcam`, a
-/// magenta 320×240 picture stands for a webcam in the bottom-right corner. With `window=TEXT`, the first window whose name has TEXT in
-/// it is recorded instead of the monitor.
+/// `out-shot.png` (replacing one from an earlier run). With `region`, a 960×540 region from (480, 270) is recorded; with `webcam`, a
+/// magenta 1280×720 webcam sending 30 pictures a second is scaled into the bottom-right corner, as
+/// in a recording. With `window=TEXT`, the first window whose name has TEXT in it is recorded
+/// instead of the monitor.
 fn selftest(args: &[String]) -> Result<(), String> {
     let seconds = selftest_seconds(args.first().map(String::as_str));
     let out = args.get(1).map_or_else(|| PathBuf::from("selftest.mp4"), PathBuf::from);
@@ -82,7 +94,12 @@ fn selftest(args: &[String]) -> Result<(), String> {
     let resolution = if args.iter().any(|a| a == "720") { config::Resolution::P720 } else { config::Resolution::Native };
 
     let window = args.iter().find_map(|a| a.strip_prefix("window="));
-    let source = capture::list_sources()
+    // macOS lists sources in the background for the interface; the self-test waits for them.
+    #[cfg(target_os = "macos")]
+    let sources = platform::capture::list_sources_now()?;
+    #[cfg(not(target_os = "macos"))]
+    let sources = capture::list_sources();
+    let source = sources
         .into_iter()
         .find(|s| window.is_none_or(|w| matches!(s.id, capture::SourceId::Window(_)) && s.label.contains(w)))
         .ok_or("no capture sources")?;
@@ -101,10 +118,14 @@ fn selftest(args: &[String]) -> Result<(), String> {
                 audio: true,
                 region,
                 overlay: webcam.then_some(camera::Place::default()),
+                // Its pictures come from the thread below.
+                camera: None,
             }),
         },
         None,
     )?;
+    // Replaced on each run, since a recording never overwrites a file.
+    let _ = std::fs::remove_file(&out);
     {
         let mut outputs = session.shared.outputs.lock().unwrap();
         outputs.start_file(out.clone());
@@ -122,16 +143,27 @@ fn selftest(args: &[String]) -> Result<(), String> {
         },
     );
     let third = Duration::from_secs_f64(seconds / 3.0);
-    if webcam {
-        // Once, as the encoder keeps a webcam's last picture.
-        std::thread::sleep(Duration::from_millis(500));
-        if let Some(enc) = session.shared.encoder.lock().unwrap().as_ref()
-            && let Some(rect) = enc.overlay_rect((320, 240))
-        {
-            let magenta = [255u8, 0, 255, 255].repeat(rect.2 as usize * rect.3 as usize);
-            enc.push_overlay(rect, &magenta);
-        }
-    }
+    // A 1280×720 webcam sending 30 pictures a second, each scaled and placed as a recording does.
+    let camera_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let camera = webcam.then(|| {
+        let (shared, stop) = (session.shared.clone(), camera_stop.clone());
+        std::thread::spawn(move || {
+            let size = (1280, 720);
+            let magenta = [255u8, 0, 255, 255].repeat(size.0 as usize * size.1 as usize);
+            let mut next = std::time::Instant::now();
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let rect = shared.encoder.lock().unwrap().as_ref().and_then(|e| e.overlay_rect(size));
+                if let Some(rect) = rect {
+                    let pixels = camera::resize(&magenta, size, (rect.2, rect.3));
+                    if let Some(enc) = shared.encoder.lock().unwrap().as_ref() {
+                        enc.push_overlay(rect, pixels);
+                    }
+                }
+                next += Duration::from_secs_f64(1.0 / 30.0);
+                std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
+            }
+        })
+    });
     std::thread::sleep(third);
     if pause {
         session.shared.outputs.lock().unwrap().set_file_paused(true);
@@ -139,6 +171,8 @@ fn selftest(args: &[String]) -> Result<(), String> {
     if shot {
         let (width, height, rgba) = session.snapshot()?;
         let path = out.with_file_name(format!("{}-shot.png", out.file_stem().unwrap_or_default().display()));
+        // Replaced on each run, like `out.mp4`.
+        let _ = std::fs::remove_file(&path);
         capture::write_png(&path, width, height, &rgba)?;
         println!("screenshot: {} ({width}x{height})", path.display());
     }
@@ -147,6 +181,10 @@ fn selftest(args: &[String]) -> Result<(), String> {
     std::thread::sleep(third);
     let replay = replay.then(|| session.shared.outputs.lock().unwrap().replay());
     drop(mixer);
+    camera_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Some(camera) = camera {
+        let _ = camera.join();
+    }
 
     let captured = session.shared.frames.load(std::sync::atomic::Ordering::Relaxed);
     let last_preview = session.shared.preview.lock().unwrap().take();
@@ -158,6 +196,8 @@ fn selftest(args: &[String]) -> Result<(), String> {
     encoder.finish().ok_or("nothing was recorded")?.finish()?;
     if let Some(replay) = replay {
         let path = out.with_file_name(format!("{}-replay.mp4", out.file_stem().unwrap_or_default().display()));
+        // Replaced on each run, like `out.mp4`.
+        let _ = std::fs::remove_file(&path);
         println!("replay: {}", replay?.save(path)?.display());
     }
     println!("source: {}", source.label);

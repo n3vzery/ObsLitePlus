@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://sambukuper.github.io/ObsLitePlus/sitemap.xml
+Sitemap: https://n3vzery.github.io/ObsLitePlus/sitemap.xml
